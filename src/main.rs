@@ -1,9 +1,13 @@
 #![forbid(unsafe_code)]
 
 use std::env;
+use std::fs;
 use std::process;
 
-use pe_lens::report::format_text;
+use pe_lens::diff::diff_reports;
+use pe_lens::html_ui::render_html;
+use pe_lens::report::{format_diff_text, format_text};
+use pe_lens::server::serve_ui;
 use pe_lens::{analyze_file, AnalyzeOptions};
 
 fn main() {
@@ -17,10 +21,25 @@ fn main() {
         return;
     }
 
+    if args[0] == "ui" {
+        run_ui_command(&args[1..]);
+        return;
+    }
+
+    if args[0] == "diff" {
+        run_diff_command(&args[1..]);
+        return;
+    }
+
     let mut target: Option<String> = None;
     let mut json = false;
+    let mut html_out: Option<String> = None;
+    let mut launch_ui = false;
+    let mut port: u16 = 0;
+    let mut no_open = false;
     let mut show_imports = false;
     let mut show_strings = false;
+    let mut show_graph = false;
     let mut min_str = 5usize;
 
     let mut i = 0;
@@ -29,14 +48,25 @@ fn main() {
             "--json" => json = true,
             "--imports" => show_imports = true,
             "--strings" => show_strings = true,
+            "--graph" => show_graph = true,
+            "--ui" => launch_ui = true,
+            "--no-open" => no_open = true,
+            "--port" => {
+                i += 1;
+                port = parse_port(args.get(i));
+            }
+            "--html" => {
+                i += 1;
+                let Some(path) = args.get(i) else {
+                    eprintln!("error: --html requires an output file path");
+                    process::exit(2);
+                };
+                html_out = Some(path.clone());
+            }
             "--min-str" => {
                 i += 1;
-                if i >= args.len() {
-                    eprintln!("error: --min-str requires a positive integer");
-                    process::exit(2);
-                }
-                match args[i].parse::<usize>() {
-                    Ok(v) if v >= 4 => min_str = v,
+                match args.get(i).and_then(|s| s.parse::<usize>().ok()) {
+                    Some(v) if v >= 4 => min_str = v,
                     _ => {
                         eprintln!("error: --min-str must be an integer >= 4");
                         process::exit(2);
@@ -59,32 +89,150 @@ fn main() {
     }
 
     let Some(path) = target else {
+        if launch_ui {
+            if let Err(err) = serve_ui(None, port, !no_open) {
+                eprintln!("error: failed to launch GUI server: {err}");
+                process::exit(1);
+            }
+            return;
+        }
         print_usage();
         process::exit(2);
     };
 
     let options = AnalyzeOptions {
         min_string_len: min_str,
-        include_string_sample: show_strings,
+        include_string_sample: show_strings || launch_ui || html_out.is_some(),
     };
 
-    match analyze_file(&path, &options) {
-        Ok(report) => {
-            if json {
-                match serde_json::to_string_pretty(&report) {
-                    Ok(serialized) => println!("{serialized}"),
-                    Err(err) => {
-                        eprintln!("error: failed to serialize report: {err}");
-                        process::exit(1);
-                    }
-                }
-            } else {
-                print!("{}", format_text(&report, show_imports, show_strings));
-            }
-        }
+    let report = match analyze_file(&path, &options) {
+        Ok(r) => r,
         Err(err) => {
             eprintln!("error: {err}");
             process::exit(1);
+        }
+    };
+
+    if let Some(out_path) = html_out {
+        let html = render_html(Some(&report), false);
+        if let Err(err) = fs::write(&out_path, html) {
+            eprintln!("error: failed to write HTML report '{out_path}': {err}");
+            process::exit(1);
+        }
+        println!("Wrote interactive HTML report to {out_path}");
+        if !launch_ui && !json {
+            return;
+        }
+    }
+
+    if launch_ui {
+        if let Err(err) = serve_ui(Some(report), port, !no_open) {
+            eprintln!("error: failed to launch GUI server: {err}");
+            process::exit(1);
+        }
+        return;
+    }
+
+    if json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(serialized) => println!("{serialized}"),
+            Err(err) => {
+                eprintln!("error: failed to serialize report: {err}");
+                process::exit(1);
+            }
+        }
+    } else {
+        print!("{}", format_text(&report, show_imports, show_strings, show_graph));
+    }
+}
+
+fn run_ui_command(args: &[String]) {
+    let mut target: Option<String> = None;
+    let mut port: u16 = 0;
+    let mut no_open = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" => {
+                i += 1;
+                port = parse_port(args.get(i));
+            }
+            "--no-open" => no_open = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("error: unknown flag '{flag}'");
+                process::exit(2);
+            }
+            path => target = Some(path.to_string()),
+        }
+        i += 1;
+    }
+
+    let initial = target.map(|path| {
+        let opts = AnalyzeOptions {
+            min_string_len: 5,
+            include_string_sample: true,
+        };
+        match analyze_file(&path, &opts) {
+            Ok(r) => r,
+            Err(err) => {
+                eprintln!("error: {err}");
+                process::exit(1);
+            }
+        }
+    });
+
+    if let Err(err) = serve_ui(initial, port, !no_open) {
+        eprintln!("error: failed to launch GUI server: {err}");
+        process::exit(1);
+    }
+}
+
+fn run_diff_command(args: &[String]) {
+    let mut json = false;
+    let mut paths = Vec::new();
+    for arg in args {
+        if arg == "--json" {
+            json = true;
+        } else if arg.starts_with('-') {
+            eprintln!("error: unknown flag '{arg}'");
+            process::exit(2);
+        } else {
+            paths.push(arg.as_str());
+        }
+    }
+    if paths.len() != 2 {
+        eprintln!("usage: pe-lens diff <baseline.exe> <candidate.exe> [--json]");
+        process::exit(2);
+    }
+    let opts = AnalyzeOptions::default();
+    let base = match analyze_file(paths[0], &opts) {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("error reading baseline: {err}");
+            process::exit(1);
+        }
+    };
+    let cand = match analyze_file(paths[1], &opts) {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("error reading candidate: {err}");
+            process::exit(1);
+        }
+    };
+    let diff = diff_reports(&base, &cand);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&diff).unwrap_or_default());
+    } else {
+        print!("{}", format_diff_text(&diff));
+    }
+}
+
+fn parse_port(val: Option<&String>) -> u16 {
+    match val.and_then(|s| s.parse::<u16>().ok()) {
+        Some(p) => p,
+        None => {
+            eprintln!("error: --port requires a valid port number (0-65535)");
+            process::exit(2);
         }
     }
 }
@@ -92,11 +240,20 @@ fn main() {
 fn print_usage() {
     println!(
         "pe-lens {} - PE32+ binary & obfuscation analyzer\n\n\
-         USAGE:\n    pe-lens <file> [OPTIONS]\n\n\
-         OPTIONS:\n    --json            Output structured JSON report\n    \
-         --imports         Include full imported symbol list in text output\n    \
+         USAGE:\n    \
+         pe-lens <file> [OPTIONS]\n    \
+         pe-lens ui [file] [--port <n>] [--no-open]\n    \
+         pe-lens diff <baseline> <candidate> [--json]\n\n\
+         OPTIONS:\n    \
+         --ui              Open interactive visual workstation GUI in browser\n    \
+         --html <file>     Export standalone offline interactive HTML report\n    \
+         --graph           Show Unicode entropy sparkline and section bars in CLI\n    \
+         --json            Output structured JSON report\n    \
+         --imports         Include full imported & delay-loaded symbol lists\n    \
          --strings         Include extracted string sample and indicators\n    \
          --min-str <n>     Minimum string length (default: 5, min: 4)\n    \
+         --port <n>        Bind local GUI server to a specific port (default: auto)\n    \
+         --no-open         Start GUI server without auto-opening browser\n    \
          -V, --version     Print version\n    \
          -h, --help        Print help",
         env!("CARGO_PKG_VERSION")

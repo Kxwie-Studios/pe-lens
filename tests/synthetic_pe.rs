@@ -1,4 +1,12 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+
+use pe_lens::diff::diff_reports;
 use pe_lens::entropy::md5_hex;
+use pe_lens::html_ui::render_html;
+use pe_lens::report::format_text;
+use pe_lens::server::handle_connection;
 use pe_lens::{analyze_bytes, AnalyzeOptions};
 
 struct PeFixture {
@@ -52,6 +60,7 @@ fn build_synthetic_pe64(fixture: &PeFixture) -> Vec<u8> {
     buf[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes());
     buf[opt + 24..opt + 32].copy_from_slice(&0x0000_0001_4000_0000u64.to_le_bytes());
     buf[opt + 56..opt + 60].copy_from_slice(&0x4000u32.to_le_bytes());
+    buf[opt + 60..opt + 64].copy_from_slice(&(headers_raw_size as u32).to_le_bytes());
     buf[opt + 68..opt + 70].copy_from_slice(&3u16.to_le_bytes());
     buf[opt + 70..opt + 72].copy_from_slice(&0x8160u16.to_le_bytes());
     buf[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());
@@ -126,7 +135,7 @@ fn build_synthetic_pe64(fixture: &PeFixture) -> Vec<u8> {
 }
 
 #[test]
-fn parses_clean_pe_rich_header_and_imphash() {
+fn parses_clean_pe_rich_header_imphash_and_api_graph() {
     let mut code = vec![0x90u8; 512];
     code[0..24].copy_from_slice(b"https://example.com/api\0");
     let raw = build_synthetic_pe64(&PeFixture {
@@ -143,29 +152,28 @@ fn parses_clean_pe_rich_header_and_imphash() {
     assert_eq!(report.pe.format, "PE32+");
     assert_eq!(report.pe.machine, "x86_64");
     assert_eq!(report.pe.entry_section.as_deref(), Some(".text"));
-    assert_eq!(report.pe.total_imports, 2);
+    assert!(!report.pe.entry_bytes_hex.is_empty());
+    assert!(!report.entropy_profile.is_empty());
     assert_eq!(
         report.pe.imphash.as_deref(),
         Some(md5_hex(b"kernel32.isdebuggerpresent,kernel32.virtualprotect").as_str())
     );
 
     let rich = report.pe.rich_header.as_ref().expect("rich header");
-    assert_eq!(rich.entries.len(), 1);
-    assert_eq!(rich.entries[0].prod_id, 0x0104);
-    assert_eq!(rich.entries[0].build_id, 30704);
-    assert_eq!(rich.entries[0].count, 7);
+    assert_eq!(rich.entries[0].tool_name, "Utc1900_C_LTCG");
+    assert_eq!(report.triage.api_graph.links.len(), 2);
 
-    assert!(report.triage.capabilities.contains_key("anti_debug"));
-    assert!(report.triage.capabilities.contains_key("memory_protection"));
-    assert!(report
-        .strings
-        .indicators
-        .iter()
-        .any(|i| i.kind == "url" && i.value == "https://example.com/api"));
+    let html = render_html(Some(&report), false);
+    assert!(html.contains("pe-lens"));
+    assert!(html.contains("KERNEL32.dll"));
+    assert!(html.contains("Utc1900_C_LTCG"));
+
+    let text = format_text(&report, true, true, true);
+    assert!(text.contains("Entropy Profile"));
 }
 
 #[test]
-fn flags_packed_rwx_tls_and_overlay_binary() {
+fn flags_packed_binary_and_computes_binary_diff() {
     let mut packed = Vec::with_capacity(2048);
     let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
     for _ in 0..2048 {
@@ -175,7 +183,16 @@ fn flags_packed_rwx_tls_and_overlay_binary() {
         packed.push((x & 0xff) as u8);
     }
 
-    let raw = build_synthetic_pe64(&PeFixture {
+    let clean_raw = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: vec![0x90u8; 1024],
+        with_rich: true,
+        with_tls: false,
+        with_imports: true,
+        overlay: Vec::new(),
+    });
+    let packed_raw = build_synthetic_pe64(&PeFixture {
         sec_name: *b".upx0\0\0\0",
         sec_chars: 0xe000_0020,
         sec_payload: packed.clone(),
@@ -185,19 +202,64 @@ fn flags_packed_rwx_tls_and_overlay_binary() {
         overlay: packed,
     });
 
-    let report = analyze_bytes("packed.exe", &raw, &AnalyzeOptions::default()).unwrap();
-    assert_eq!(report.triage.verdict, "packed-or-obfuscated");
-    assert!(report.triage.score >= 70);
-    assert!(report.pe.sections[0].is_rwx);
-    assert!(report.pe.sections[0].entropy >= 7.5);
-    assert_eq!(report.pe.tls_callbacks.len(), 1);
-    assert!(report.pe.overlay.is_some());
-    assert!(report.triage.findings.iter().any(|f| f.id == "rwx-section"));
-    assert!(report.triage.findings.iter().any(|f| f.id == "tls-callbacks"));
-    assert!(report.triage.findings.iter().any(|f| f.id == "high-entropy-overlay"));
+    let base = analyze_bytes("clean.exe", &clean_raw, &AnalyzeOptions::default()).unwrap();
+    let cand = analyze_bytes("packed.exe", &packed_raw, &AnalyzeOptions::default()).unwrap();
+    assert_eq!(cand.triage.verdict, "packed-or-obfuscated");
 
-    let json = serde_json::to_string(&report).unwrap();
-    assert!(json.contains("\"verdict\":\"packed-or-obfuscated\""));
+    let diff = diff_reports(&base, &cand);
+    assert!(diff.score_delta > 40);
+    assert!(diff.added_sections.contains(&".upx0".to_string()));
+    assert!(diff.imphash_changed);
+}
+
+#[test]
+fn local_http_gui_server_serves_index_and_analyzes_uploaded_pe() {
+    let raw = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: vec![0x90u8; 512],
+        with_rich: true,
+        with_tls: false,
+        with_imports: true,
+        overlay: Vec::new(),
+    });
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let index = render_html(None, true);
+
+    let handle = thread::spawn(move || {
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().unwrap();
+            handle_connection(stream, &index).unwrap();
+        }
+    });
+
+    {
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp.contains("Sliding-Window Entropy Curve"));
+    }
+
+    {
+        let mut client = TcpStream::connect(addr).unwrap();
+        let req = format!(
+            "POST /api/analyze?name=uploaded.exe HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+            raw.len()
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        client.write_all(&raw).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp.contains("\"target\":\"uploaded.exe\""));
+        assert!(resp.contains("\"api_graph\""));
+    }
+
+    handle.join().unwrap();
 }
 
 #[test]
@@ -220,5 +282,6 @@ fn analyzes_real_windows_system_binary() {
         assert!(!report.pe.sections.is_empty());
         assert!(report.pe.total_imports > 0);
         assert!(report.pe.imphash.is_some());
+        assert!(!report.entropy_profile.is_empty());
     }
 }

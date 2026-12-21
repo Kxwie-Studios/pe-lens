@@ -1,8 +1,15 @@
 use std::fmt::Write;
 
+use crate::diff::BinaryDiff;
+use crate::entropy::sparkline;
 use crate::AnalysisReport;
 
-pub fn format_text(report: &AnalysisReport, show_imports: bool, show_strings: bool) -> String {
+pub fn format_text(
+    report: &AnalysisReport,
+    show_imports: bool,
+    show_strings: bool,
+    show_graph: bool,
+) -> String {
     let mut out = String::new();
     let pe = &report.pe;
 
@@ -41,26 +48,52 @@ pub fn format_text(report: &AnalysisReport, show_imports: bool, show_strings: bo
     }
     let _ = writeln!(
         out,
-        "triage={}/100 ({})  imports={} ({} DLLs)  exports={}  tls_callbacks={}",
+        "triage={}/100 ({})  imports={} ({} DLLs, {} delay)  exports={}  relocs={}  tls={}",
         report.triage.score,
         report.triage.verdict,
         pe.total_imports,
         pe.imports.len(),
+        pe.total_delay_imports,
         pe.exports.total_exports,
+        pe.relocations.entries,
         pe.tls_callbacks.len()
     );
+
+    if show_graph && !report.entropy_profile.is_empty() {
+        let _ = writeln!(out, "\nEntropy Profile (0.0 -> 8.0 bits/byte)");
+        let _ = writeln!(out, "  {}", sparkline(&report.entropy_profile, 64));
+    }
 
     let _ = writeln!(out, "\nSections");
     let _ = writeln!(
         out,
-        "{:<10} {:<10} {:<10} {:<10} {:<5} {:<7} {:<7}",
-        "NAME", "RVA", "VSIZE", "RSIZE", "PERM", "ENTROPY", "PEAK"
+        "{:<10} {:<10} {:<10} {:<10} {:<5} {:<7} {:<7}{}",
+        "NAME",
+        "RVA",
+        "VSIZE",
+        "RSIZE",
+        "PERM",
+        "ENTROPY",
+        "PEAK",
+        if show_graph { "  BAR" } else { "" }
     );
     for s in &pe.sections {
+        let bar = if show_graph {
+            let filled = ((s.entropy / 8.0) * 16.0).round().clamp(0.0, 16.0) as usize;
+            format!("  [{}{}]", "#".repeat(filled), ".".repeat(16 - filled))
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             out,
-            "{:<10} 0x{:<8x} {:<10} {:<10} {:<5} {:<7.2} {:<7.2}",
-            s.name, s.virtual_address, s.virtual_size, s.raw_size, s.permissions, s.entropy, s.peak_entropy
+            "{:<10} 0x{:<8x} {:<10} {:<10} {:<5} {:<7.2} {:<7.2}{bar}",
+            s.name,
+            s.virtual_address,
+            s.virtual_size,
+            s.raw_size,
+            s.permissions,
+            s.entropy,
+            s.peak_entropy
         );
     }
 
@@ -78,10 +111,25 @@ pub fn format_text(report: &AnalysisReport, show_imports: bool, show_strings: bo
         }
     }
 
-    if show_imports && !pe.imports.is_empty() {
+    if show_imports && (!pe.imports.is_empty() || !pe.delay_imports.is_empty()) {
         let _ = writeln!(out, "\nImports");
         for dll in &pe.imports {
-            let _ = writeln!(out, "  {} ({}): {}", dll.dll, dll.functions.len(), dll.functions.join(", "));
+            let _ = writeln!(
+                out,
+                "  {} ({}): {}",
+                dll.dll,
+                dll.functions.len(),
+                dll.functions.join(", ")
+            );
+        }
+        for dll in &pe.delay_imports {
+            let _ = writeln!(
+                out,
+                "  {} [delay] ({}): {}",
+                dll.dll,
+                dll.functions.len(),
+                dll.functions.join(", ")
+            );
         }
     }
 
@@ -99,6 +147,54 @@ pub fn format_text(report: &AnalysisReport, show_imports: bool, show_strings: bo
         }
     }
 
+    out
+}
+
+pub fn format_diff_text(diff: &BinaryDiff) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "pe-lens diff // {} -> {}", diff.baseline, diff.candidate);
+    let _ = writeln!(
+        out,
+        "size_delta={:+}B  score_delta={:+} ({} -> {})  imphash_changed={}",
+        diff.size_delta,
+        diff.score_delta,
+        diff.baseline_verdict,
+        diff.candidate_verdict,
+        diff.imphash_changed
+    );
+    if !diff.added_sections.is_empty() {
+        let _ = writeln!(out, "added_sections={}", diff.added_sections.join(", "));
+    }
+    if !diff.removed_sections.is_empty() {
+        let _ = writeln!(out, "removed_sections={}", diff.removed_sections.join(", "));
+    }
+    if !diff.section_deltas.is_empty() {
+        let _ = writeln!(out, "\nSection Deltas");
+        for s in &diff.section_deltas {
+            let _ = writeln!(
+                out,
+                "  {:<10} entropy={:.2}->{:.2} ({:+.2})  raw_delta={:+}B  changed={}",
+                s.name,
+                s.baseline_entropy,
+                s.candidate_entropy,
+                s.entropy_delta,
+                s.raw_size_delta,
+                s.hash_changed
+            );
+        }
+    }
+    if !diff.added_capabilities.is_empty() {
+        let _ = writeln!(out, "\nAdded Capabilities: {}", diff.added_capabilities.join(", "));
+    }
+    if !diff.removed_capabilities.is_empty() {
+        let _ = writeln!(out, "Removed Capabilities: {}", diff.removed_capabilities.join(", "));
+    }
+    let _ = writeln!(
+        out,
+        "Imports delta: +{} added / -{} removed",
+        diff.added_imports.len(),
+        diff.removed_imports.len()
+    );
     out
 }
 

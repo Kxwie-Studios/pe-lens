@@ -1,51 +1,62 @@
 # pe-lens
 
-**PE32+ binary & obfuscation analyzer** in Rust.
+**PE32+ binary analyzer & interactive visual workstation** in Rust.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/pe-lens/ci.yml?branch=main&style=flat-square)](https://github.com/Kxwie-Studios/pe-lens/actions)
 [![Release](https://img.shields.io/github/v/release/Kxwie-Studios/pe-lens?style=flat-square)](https://github.com/Kxwie-Studios/pe-lens/releases/latest)
 [![Rust 1.80+](https://img.shields.io/badge/Rust-1.80%2B-informational?style=flat-square)](#build--test)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](./LICENSE)
 
-Cross-platform CLI and Rust library (`#![forbid(unsafe_code)]`) for inspecting Windows PE32 / PE32+ binaries. Computes section and sliding-window Shannon entropy, decodes MSVC Rich headers, calculates Imphash, extracts TLS callbacks and CodeView PDB paths, flags packing/anti-tamper heuristics, and emits clean terminal summaries or structured JSON for automated and LLM triage pipelines.
+Cross-platform CLI, local visual GUI workstation, standalone interactive HTML report generator, and Rust library (`#![forbid(unsafe_code)]`) for analyzing Windows PE32 / PE32+ binaries. Inspects sliding-window entropy curves, interactive DLL-to-API capability graphs, PE memory maps, entrypoint/section hex dumps, decoded MSVC Rich headers, delay-load imports, base relocations, imphash, TLS callbacks, and side-by-side binary diffs.
 
-See [Releases](https://github.com/Kxwie-Studios/pe-lens/releases/latest), [CHANGELOG.md](./CHANGELOG.md), and [SECURITY.md](./SECURITY.md).
+Prebuilt binaries are available on [Releases](https://github.com/Kxwie-Studios/pe-lens/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
 
 ## Features
 
-- **Memory-safe PE32 / PE32+ parser**: Bounds-checked DOS, COFF, Optional Header, data directories, DLL mitigations (`ASLR`, `HIGH_ENTROPY_VA`, `DEP`, `CFG`, `FORCE_INTEGRITY`), Authenticode presence, and overlay extraction.
-- **Entropy & packing detection**: Per-section Shannon entropy, 256-byte sliding-window peak entropy, virtual-vs-raw expansion checks, RWX section detection, and entrypoint anomaly scoring (`0–100`).
-- **Reverse-engineering artifacts**: MSVC Rich Header XOR decoding (`prod_id`, `build_id`, count), Mandiant-compatible `imphash`, SHA-256 and BLAKE3 digests, TLS callback RVAs, export tables, and `RSDS` PDB path extraction.
-- **API capability triage**: Maps imported Win32/NT APIs into capability buckets (`anti_debug`, `process_injection`, `dynamic_resolution`, `memory_protection`, `evasion_hooks`, `crypto`) and detects zero/minimal-IAT loaders.
-- **String & indicator scan**: Extracts ASCII and UTF-16LE strings with URL, IPv4, registry path, and Windows path triage.
-- **Structured `--json` output**: Machine-readable reports designed for CI checks and automated reverse-engineering benchmarks (such as [evalspec](https://github.com/Kxwie-Studios/evalspec)).
+- **Interactive Visual Workstation GUI (`pe-lens ui`)**: Zero-dependency local web workstation (`127.0.0.1`) with drag-and-drop PE upload, multi-binary switcher, radial triage gauge, proportional PE section memory map, hoverable sliding-window entropy curve chart, interactive **DLL → Capability → API** SVG relationship graph, formatted hex/ASCII viewer, and side-by-side binary diffing.
+- **Standalone Offline HTML Reports (`--html report.html`)**: Exports a single self-contained HTML file with all interactive graphs, tables, and hex dumps (zero external CDNs).
+- **Deep Memory-Safe PE32 / PE32+ Parser**: DOS/COFF/Optional headers, DLL mitigations (`ASLR`, `HIGH_ENTROPY_VA`, `DEP`, `CFG`, `FORCE_INTEGRITY`, `NO_SEH`), standard & delay-load imports, exports, base relocations (`DIR64`/`HIGHLOW`/`ABSOLUTE`), TLS callbacks, `RSDS` PDB paths, Authenticode, and overlays.
+- **MSVC Rich Header & Imphash**: Decrypts Rich headers and maps `prod_id` values to human-readable MSVC toolset names (`Utc1900_CPP`, `Linker1400`, `Masm1400`, etc.) alongside Mandiant-compatible `imphash`, SHA-256, and BLAKE3 digests.
+- **9-Bucket API Capability & Packing Triage**: Tags Win32/NT imports across `anti_debug`, `process_injection`, `dynamic_resolution`, `memory_protection`, `evasion_hooks`, `crypto`, `networking`, `persistence`, and `execution`, plus RWX/entropy/minimal-IAT/overlay scoring (`0–100`).
+- **PE-to-PE Binary Diff & Terminal Sparklines**: Compare two binaries via `pe-lens diff base.exe target.exe` and render Unicode entropy sparklines + section bars right in the terminal (`--graph`).
 
 ## Usage
 
-### CLI
+### Interactive GUI Workstation
 
 ```bash
-pe-lens path/to/binary.exe
+# Launch empty drag-and-drop workstation in your browser
+pe-lens ui
+
+# Open a binary directly in the visual GUI
+pe-lens ui path/to/binary.exe
+pe-lens path/to/binary.exe --ui
+
+# Export a standalone offline interactive HTML report
+pe-lens path/to/binary.exe --html report.html
+```
+
+### CLI & Diffing
+
+```bash
+pe-lens path/to/binary.exe --graph
 pe-lens path/to/binary.exe --imports --strings
-pe-lens path/to/binary.exe --json
-pe-lens path/to/binary.exe --json --min-str 6 > report.json
+pe-lens path/to/binary.exe --json > report.json
+pe-lens diff baseline.exe protected.exe
 ```
 
 ### Library
 
 ```toml
 [dependencies]
-pe-lens = { git = "https://github.com/Kxwie-Studios/pe-lens.git", tag = "v1.0.0" }
+pe-lens = { git = "https://github.com/Kxwie-Studios/pe-lens.git", tag = "v2.0.0" }
 ```
 
 ```rust
 use pe_lens::{analyze_file, AnalyzeOptions};
 
 let report = analyze_file("sample.exe", &AnalyzeOptions::default())?;
-println!("imphash={:?} score={}/100 ({})", report.imphash, report.triage.score, report.triage.verdict);
-for finding in &report.triage.findings {
-    println!("[{}] {}: {}", finding.severity, finding.id, finding.detail);
-}
+println!("score={}/100 ({}) links={}", report.triage.score, report.triage.verdict, report.triage.api_graph.links.len());
 ```
 
 ## Build & Test

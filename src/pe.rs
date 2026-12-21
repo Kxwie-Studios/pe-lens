@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::entropy::{blake3_hex, md5_hex, peak_window_entropy, shannon_entropy};
+use crate::entropy::{blake3_hex, encode_hex, md5_hex, peak_window_entropy, shannon_entropy};
 
 const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
 const IMAGE_SCN_MEM_READ: u32 = 0x4000_0000;
@@ -10,6 +10,7 @@ const IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA: u16 = 0x0020;
 const IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE: u16 = 0x0040;
 const IMAGE_DLLCHARACTERISTICS_FORCE_INTEGRITY: u16 = 0x0080;
 const IMAGE_DLLCHARACTERISTICS_NX_COMPAT: u16 = 0x0100;
+const IMAGE_DLLCHARACTERISTICS_NO_SEH: u16 = 0x0400;
 const IMAGE_DLLCHARACTERISTICS_GUARD_CF: u16 = 0x4000;
 
 const IMAGE_FILE_DLL: u16 = 0x2000;
@@ -17,8 +18,10 @@ const IMAGE_FILE_DLL: u16 = 0x2000;
 const DIR_EXPORT: usize = 0;
 const DIR_IMPORT: usize = 1;
 const DIR_SECURITY: usize = 4;
+const DIR_BASERELOC: usize = 5;
 const DIR_DEBUG: usize = 6;
 const DIR_TLS: usize = 9;
+const DIR_DELAY_IMPORT: usize = 13;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PeInfo {
@@ -29,15 +32,20 @@ pub struct PeInfo {
     pub timestamp: u32,
     pub entry_point_rva: u32,
     pub entry_section: Option<String>,
+    pub entry_bytes_hex: String,
     pub image_base: u64,
     pub size_of_image: u32,
+    pub headers_size: usize,
     pub mitigations: Mitigations,
     pub rich_header: Option<RichHeader>,
     pub sections: Vec<SectionInfo>,
     pub imports: Vec<ImportDll>,
+    pub delay_imports: Vec<ImportDll>,
     pub total_imports: usize,
+    pub total_delay_imports: usize,
     pub imphash: Option<String>,
     pub exports: ExportInfo,
+    pub relocations: RelocationSummary,
     pub tls_callbacks: Vec<u64>,
     pub pdb_path: Option<String>,
     pub authenticode_size: u32,
@@ -51,6 +59,7 @@ pub struct Mitigations {
     pub dep: bool,
     pub cfg: bool,
     pub force_integrity: bool,
+    pub no_seh: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +72,7 @@ pub struct RichHeader {
 #[derive(Debug, Clone, Serialize)]
 pub struct RichEntry {
     pub prod_id: u16,
+    pub tool_name: String,
     pub build_id: u16,
     pub count: u32,
 }
@@ -81,6 +91,7 @@ pub struct SectionInfo {
     pub entropy: f64,
     pub peak_entropy: f64,
     pub blake3: String,
+    pub preview_hex: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,6 +105,15 @@ pub struct ExportInfo {
     pub module_name: Option<String>,
     pub total_exports: usize,
     pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RelocationSummary {
+    pub blocks: usize,
+    pub entries: usize,
+    pub dir64: usize,
+    pub highlow: usize,
+    pub absolute: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,7 +190,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
     };
 
     let entry_point_rva = read_u32(data, opt_off + 16).ok_or(PeError::TruncatedHeader)?;
-    let (image_base, size_of_image, subsystem_raw, dll_chars, num_rva_and_sizes, dd_off) =
+    let (image_base, size_of_image, size_of_headers, subsystem_raw, dll_chars, num_rva_and_sizes, dd_off) =
         if is_pe64 {
             if opt_size < 112 {
                 return Err(PeError::TruncatedHeader);
@@ -178,6 +198,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
             (
                 read_u64(data, opt_off + 24).ok_or(PeError::TruncatedHeader)?,
                 read_u32(data, opt_off + 56).ok_or(PeError::TruncatedHeader)?,
+                read_u32(data, opt_off + 60).ok_or(PeError::TruncatedHeader)? as usize,
                 read_u16(data, opt_off + 68).ok_or(PeError::TruncatedHeader)?,
                 read_u16(data, opt_off + 70).ok_or(PeError::TruncatedHeader)?,
                 read_u32(data, opt_off + 108).ok_or(PeError::TruncatedHeader)? as usize,
@@ -187,6 +208,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
             (
                 u64::from(read_u32(data, opt_off + 28).ok_or(PeError::TruncatedHeader)?),
                 read_u32(data, opt_off + 56).ok_or(PeError::TruncatedHeader)?,
+                read_u32(data, opt_off + 60).ok_or(PeError::TruncatedHeader)? as usize,
                 read_u16(data, opt_off + 68).ok_or(PeError::TruncatedHeader)?,
                 read_u16(data, opt_off + 70).ok_or(PeError::TruncatedHeader)?,
                 read_u32(data, opt_off + 92).ok_or(PeError::TruncatedHeader)? as usize,
@@ -242,6 +264,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
             max_raw_end = end;
         }
 
+        let preview_len = slice.len().min(256);
         sections.push(SectionInfo {
             name,
             virtual_address,
@@ -255,6 +278,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
             entropy: shannon_entropy(slice),
             peak_entropy: peak_window_entropy(slice, 1024, 256),
             blake3: blake3_hex(slice),
+            preview_hex: encode_hex(&slice[..preview_len]),
         });
     }
 
@@ -267,11 +291,25 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         })
         .map(|s| s.name.clone());
 
+    let entry_bytes_hex = rva_to_offset(entry_point_rva, &sections)
+        .filter(|&off| off < data.len())
+        .map(|off| encode_hex(&data[off..data.len().min(off + 128)]))
+        .unwrap_or_default();
+
     let rich_header = parse_rich_header(data, pe_offset);
     let imports = parse_imports(data, &sections, dirs.get(DIR_IMPORT).copied(), is_pe64);
+    let delay_imports = parse_delay_imports(
+        data,
+        &sections,
+        dirs.get(DIR_DELAY_IMPORT).copied(),
+        is_pe64,
+        image_base,
+    );
     let total_imports = imports.iter().map(|d| d.functions.len()).sum();
+    let total_delay_imports = delay_imports.iter().map(|d| d.functions.len()).sum();
     let imphash = compute_imphash(&imports);
     let exports = parse_exports(data, &sections, dirs.get(DIR_EXPORT).copied());
+    let relocations = parse_relocations(data, &sections, dirs.get(DIR_BASERELOC).copied());
     let tls_callbacks = parse_tls_callbacks(
         data,
         &sections,
@@ -298,6 +336,12 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         None
     };
 
+    let headers_size = if size_of_headers > 0 {
+        size_of_headers.min(data.len())
+    } else {
+        sec_table_end
+    };
+
     Ok(PeInfo {
         format: if is_pe64 { "PE32+" } else { "PE32" }.to_string(),
         machine: machine_name(machine_raw).to_string(),
@@ -306,26 +350,51 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         timestamp,
         entry_point_rva,
         entry_section,
+        entry_bytes_hex,
         image_base,
         size_of_image,
+        headers_size,
         mitigations: Mitigations {
             aslr: (dll_chars & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) != 0,
             high_entropy_va: (dll_chars & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) != 0,
             dep: (dll_chars & IMAGE_DLLCHARACTERISTICS_NX_COMPAT) != 0,
             cfg: (dll_chars & IMAGE_DLLCHARACTERISTICS_GUARD_CF) != 0,
             force_integrity: (dll_chars & IMAGE_DLLCHARACTERISTICS_FORCE_INTEGRITY) != 0,
+            no_seh: (dll_chars & IMAGE_DLLCHARACTERISTICS_NO_SEH) != 0,
         },
         rich_header,
         sections,
         imports,
+        delay_imports,
         total_imports,
+        total_delay_imports,
         imphash,
         exports,
+        relocations,
         tls_callbacks,
         pdb_path,
         authenticode_size,
         overlay,
     })
+}
+
+pub fn section_for_offset(pe: &PeInfo, offset: usize) -> String {
+    if offset < pe.headers_size {
+        return "headers".to_string();
+    }
+    for s in &pe.sections {
+        let start = s.raw_offset as usize;
+        let end = start.saturating_add(s.raw_size as usize);
+        if s.raw_size > 0 && offset >= start && offset < end {
+            return s.name.clone();
+        }
+    }
+    if let Some(ov) = &pe.overlay {
+        if offset >= ov.offset {
+            return "overlay".to_string();
+        }
+    }
+    "unmapped".to_string()
 }
 
 fn parse_rich_header(data: &[u8], pe_offset: usize) -> Option<RichHeader> {
@@ -369,6 +438,7 @@ fn parse_rich_header(data: &[u8], pe_offset: usize) -> Option<RichHeader> {
         if prod_id != 0 || build_id != 0 || count != 0 {
             entries.push(RichEntry {
                 prod_id,
+                tool_name: rich_product_name(prod_id).to_string(),
                 build_id,
                 count,
             });
@@ -380,6 +450,36 @@ fn parse_rich_header(data: &[u8], pe_offset: usize) -> Option<RichHeader> {
         hash_blake3: blake3_hex(&decrypted),
         entries,
     })
+}
+
+fn rich_product_name(prod_id: u16) -> &'static str {
+    match prod_id {
+        0x0001 => "Import0",
+        0x0004 => "Linker600",
+        0x000a => "Masm613",
+        0x0093 => "Import0_VS2008",
+        0x00aa => "Utc1600_C",
+        0x00ab => "Utc1600_CPP",
+        0x00c9 => "Masm1100",
+        0x00df => "Utc1800_C",
+        0x00e0 => "Utc1800_CPP",
+        0x00f0 => "Implib1400",
+        0x00f1 => "Export1400",
+        0x00f2 => "Linker1400",
+        0x00f3 => "Cvtres1400",
+        0x00fd => "Masm1400",
+        0x00fe => "Cvtpgd1400",
+        0x00ff => "AliasObj1400",
+        0x0102 => "Utc1900_C",
+        0x0103 => "Utc1900_CPP",
+        0x0104 => "Utc1900_C_LTCG",
+        0x0105 => "Utc1900_CPP_LTCG",
+        0x0106 => "Utc1900_POGO_I_C",
+        0x0107 => "Utc1900_POGO_I_CPP",
+        0x0108 => "Utc1900_POGO_O_C",
+        0x0109 => "Utc1900_POGO_O_CPP",
+        _ => "MSVC_Tool",
+    }
 }
 
 fn parse_imports(
@@ -418,47 +518,146 @@ fn parse_imports(
         }
 
         let thunk_rva = if ilt_rva != 0 { ilt_rva } else { iat_rva };
-        let Some(mut thunk_off) = rva_to_offset(thunk_rva, sections) else {
-            out.push(ImportDll {
-                dll,
-                functions: Vec::new(),
-            });
+        let functions = parse_thunk_list(data, sections, thunk_rva, is_pe64, 0);
+        out.push(ImportDll { dll, functions });
+    }
+
+    out
+}
+
+fn parse_delay_imports(
+    data: &[u8],
+    sections: &[SectionInfo],
+    dir: Option<DataDirectory>,
+    is_pe64: bool,
+    image_base: u64,
+) -> Vec<ImportDll> {
+    let Some(dir) = dir else {
+        return Vec::new();
+    };
+    if dir.rva == 0 {
+        return Vec::new();
+    }
+    let Some(mut off) = rva_to_offset(dir.rva, sections) else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    while out.len() < 256 && off + 32 <= data.len() {
+        let attrs = read_u32(data, off).unwrap_or(0);
+        let name_raw = read_u32(data, off + 4).unwrap_or(0);
+        let int_raw = read_u32(data, off + 16).unwrap_or(0);
+        if attrs == 0 && name_raw == 0 && int_raw == 0 {
+            break;
+        }
+        off += 32;
+
+        let rva_based = (attrs & 1) != 0;
+        let base_adjust = if rva_based { 0 } else { image_base };
+        let name_rva = to_rva(u64::from(name_raw), base_adjust);
+        let int_rva = to_rva(u64::from(int_raw), base_adjust);
+
+        let Some(name_off) = rva_to_offset(name_rva, sections) else {
             continue;
         };
+        let dll = read_cstr(data, name_off, 256);
+        if dll.is_empty() {
+            continue;
+        }
+        let functions = parse_thunk_list(data, sections, int_rva, is_pe64, base_adjust);
+        out.push(ImportDll { dll, functions });
+    }
+    out
+}
 
-        let mut functions = Vec::new();
-        let entry_size = if is_pe64 { 8 } else { 4 };
-        let max_funcs = 4096;
-        while functions.len() < max_funcs && thunk_off + entry_size <= data.len() {
-            let raw = if is_pe64 {
-                read_u64(data, thunk_off).unwrap_or(0)
-            } else {
-                u64::from(read_u32(data, thunk_off).unwrap_or(0))
-            };
-            thunk_off += entry_size;
-            if raw == 0 {
-                break;
-            }
-            let ordinal_flag = if is_pe64 {
-                1u64 << 63
-            } else {
-                1u64 << 31
-            };
-            if (raw & ordinal_flag) != 0 {
-                let ord = raw & 0xffff;
-                functions.push(format!("ord{ord}"));
-            } else if let Some(hint_off) = rva_to_offset(raw as u32, sections) {
+fn to_rva(raw: u64, image_base: u64) -> u32 {
+    if image_base > 0 && raw >= image_base {
+        (raw - image_base) as u32
+    } else {
+        raw as u32
+    }
+}
+
+fn parse_thunk_list(
+    data: &[u8],
+    sections: &[SectionInfo],
+    thunk_rva: u32,
+    is_pe64: bool,
+    base_adjust: u64,
+) -> Vec<String> {
+    let Some(mut thunk_off) = rva_to_offset(thunk_rva, sections) else {
+        return Vec::new();
+    };
+    let mut functions = Vec::new();
+    let entry_size = if is_pe64 { 8 } else { 4 };
+    let max_funcs = 4096;
+    while functions.len() < max_funcs && thunk_off + entry_size <= data.len() {
+        let raw = if is_pe64 {
+            read_u64(data, thunk_off).unwrap_or(0)
+        } else {
+            u64::from(read_u32(data, thunk_off).unwrap_or(0))
+        };
+        thunk_off += entry_size;
+        if raw == 0 {
+            break;
+        }
+        let ordinal_flag = if is_pe64 { 1u64 << 63 } else { 1u64 << 31 };
+        if (raw & ordinal_flag) != 0 {
+            let ord = raw & 0xffff;
+            functions.push(format!("ord{ord}"));
+        } else {
+            let hint_rva = to_rva(raw, base_adjust);
+            if let Some(hint_off) = rva_to_offset(hint_rva, sections) {
                 let func = read_cstr(data, hint_off + 2, 256);
                 if !func.is_empty() {
                     functions.push(func);
                 }
             }
         }
+    }
+    functions
+}
 
-        out.push(ImportDll { dll, functions });
+fn parse_relocations(
+    data: &[u8],
+    sections: &[SectionInfo],
+    dir: Option<DataDirectory>,
+) -> RelocationSummary {
+    let Some(dir) = dir else {
+        return RelocationSummary::default();
+    };
+    if dir.rva == 0 || dir.size < 8 {
+        return RelocationSummary::default();
+    }
+    let Some(start) = rva_to_offset(dir.rva, sections) else {
+        return RelocationSummary::default();
+    };
+    let end = start.saturating_add(dir.size as usize).min(data.len());
+    let mut cursor = start;
+    let mut summary = RelocationSummary::default();
+
+    while cursor + 8 <= end {
+        let block_size = read_u32(data, cursor + 4).unwrap_or(0) as usize;
+        if block_size < 8 || cursor + block_size > end {
+            break;
+        }
+        summary.blocks += 1;
+        let count = (block_size - 8) / 2;
+        for i in 0..count {
+            let entry = read_u16(data, cursor + 8 + i * 2).unwrap_or(0);
+            let kind = entry >> 12;
+            summary.entries += 1;
+            match kind {
+                0 => summary.absolute += 1,
+                3 => summary.highlow += 1,
+                10 => summary.dir64 += 1,
+                _ => {}
+            }
+        }
+        cursor += block_size;
     }
 
-    out
+    summary
 }
 
 fn compute_imphash(imports: &[ImportDll]) -> Option<String> {

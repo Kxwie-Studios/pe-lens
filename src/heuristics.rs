@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -9,7 +9,38 @@ pub struct TriageReport {
     pub score: u8,
     pub verdict: String,
     pub capabilities: BTreeMap<String, Vec<String>>,
+    pub api_graph: ApiGraph,
     pub findings: Vec<Finding>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApiGraph {
+    pub dlls: Vec<ApiGraphDll>,
+    pub buckets: Vec<ApiGraphBucket>,
+    pub links: Vec<ApiGraphLink>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApiGraphDll {
+    pub name: String,
+    pub import_count: usize,
+    pub tagged_count: usize,
+    pub delay_loaded: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApiGraphBucket {
+    pub id: String,
+    pub label: String,
+    pub risk: String,
+    pub apis: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApiGraphLink {
+    pub dll: String,
+    pub bucket: String,
+    pub apis: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,14 +167,14 @@ pub fn evaluate_triage(pe: &PeInfo) -> TriageReport {
         });
     }
 
-    if !pe.is_dll && pe.total_imports <= 5 {
+    if !pe.is_dll && (pe.total_imports + pe.total_delay_imports) <= 5 {
         score += 14;
         findings.push(Finding {
             severity: "medium".into(),
             id: "minimal-import-table".into(),
             detail: format!(
                 "Executable imports only {} symbol(s); likely dynamic API resolution or packer stub",
-                pe.total_imports
+                pe.total_imports + pe.total_delay_imports
             ),
         });
     }
@@ -183,16 +214,36 @@ pub fn evaluate_triage(pe: &PeInfo) -> TriageReport {
         });
     }
 
-    for dll in &pe.imports {
+    let mut graph_dlls = Vec::new();
+    let mut link_map: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+
+    for (dll, delay_loaded) in pe
+        .imports
+        .iter()
+        .map(|d| (d, false))
+        .chain(pe.delay_imports.iter().map(|d| (d, true)))
+    {
+        let mut tagged = 0usize;
         for func in &dll.functions {
             if let Some(bucket) = classify_api(func) {
+                tagged += 1;
                 let entry = capabilities.entry(bucket.to_string()).or_default();
                 let tag = format!("{}!{}", dll.dll, func);
                 if !entry.contains(&tag) {
                     entry.push(tag);
                 }
+                link_map
+                    .entry((dll.dll.clone(), bucket.to_string()))
+                    .or_default()
+                    .insert(func.clone());
             }
         }
+        graph_dlls.push(ApiGraphDll {
+            name: dll.dll.clone(),
+            import_count: dll.functions.len(),
+            tagged_count: tagged,
+            delay_loaded,
+        });
     }
 
     if let Some(ad) = capabilities.get("anti_debug") {
@@ -224,6 +275,28 @@ pub fn evaluate_triage(pe: &PeInfo) -> TriageReport {
         });
     }
 
+    let buckets = capabilities
+        .iter()
+        .map(|(id, apis)| {
+            let (label, risk) = bucket_meta(id);
+            ApiGraphBucket {
+                id: id.clone(),
+                label: label.to_string(),
+                risk: risk.to_string(),
+                apis: apis.clone(),
+            }
+        })
+        .collect();
+
+    let links = link_map
+        .into_iter()
+        .map(|((dll, bucket), apis)| ApiGraphLink {
+            dll,
+            bucket,
+            apis: apis.into_iter().collect(),
+        })
+        .collect();
+
     let clamped = score.min(100) as u8;
     let verdict = if clamped >= 50 {
         "packed-or-obfuscated"
@@ -238,7 +311,27 @@ pub fn evaluate_triage(pe: &PeInfo) -> TriageReport {
         score: clamped,
         verdict,
         capabilities,
+        api_graph: ApiGraph {
+            dlls: graph_dlls,
+            buckets,
+            links,
+        },
         findings,
+    }
+}
+
+fn bucket_meta(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "process_injection" => ("Process Injection", "high"),
+        "evasion_hooks" => ("Evasion & Hooks", "high"),
+        "anti_debug" => ("Anti-Debug", "medium"),
+        "memory_protection" => ("Memory Protection", "medium"),
+        "dynamic_resolution" => ("Dynamic Resolution", "medium"),
+        "persistence" => ("Persistence", "medium"),
+        "execution" => ("Process Execution", "medium"),
+        "networking" => ("Networking", "low"),
+        "crypto" => ("Cryptography", "low"),
+        _ => ("Capability", "info"),
     }
 }
 
@@ -317,6 +410,34 @@ fn classify_api(func: &str) -> Option<&'static str> {
         )
     {
         return Some("crypto");
+    }
+
+    if name.starts_with("winhttp")
+        || name.starts_with("internetopen")
+        || name.starts_with("httpopenrequest")
+        || matches!(
+            name,
+            "wsastartup" | "connect" | "send" | "recv" | "getaddrinfo" | "urldownloadtofilew" | "urldownloadtofilea"
+        )
+    {
+        return Some("networking");
+    }
+
+    if name.starts_with("regsetvalue")
+        || name.starts_with("regcreatekey")
+        || matches!(
+            name,
+            "createservicew" | "createservicea" | "openscmanagerw" | "openscmanagera" | "startservicew"
+        )
+    {
+        return Some("persistence");
+    }
+
+    if matches!(
+        name,
+        "createprocessw" | "createprocessa" | "shellexecutew" | "shellexecuteexw" | "winexec" | "ntcreateprocessex" | "ntcreatethreadex"
+    ) {
+        return Some("execution");
     }
 
     None

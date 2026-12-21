@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 
+pub mod diff;
 pub mod entropy;
 pub mod heuristics;
+pub mod html_ui;
 pub mod pe;
 pub mod report;
+pub mod server;
 pub mod strings;
 
 use std::fs;
@@ -11,9 +14,9 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::entropy::{blake3_hex, sha256_hex};
+use crate::entropy::{blake3_hex, entropy_profile, sha256_hex, EntropySample};
 use crate::heuristics::{evaluate_triage, TriageReport};
-use crate::pe::{parse_pe, PeError, PeInfo};
+use crate::pe::{parse_pe, section_for_offset, PeError, PeInfo};
 use crate::strings::{extract_strings, StringTriage};
 
 #[derive(Debug, Clone)]
@@ -39,6 +42,7 @@ pub struct AnalysisReport {
     pub blake3: String,
     pub pe: PeInfo,
     pub triage: TriageReport,
+    pub entropy_profile: Vec<EntropySample>,
     pub strings: StringTriage,
 }
 
@@ -78,6 +82,7 @@ pub fn analyze_bytes(
 ) -> Result<AnalysisReport, PeError> {
     let pe = parse_pe(data)?;
     let triage = evaluate_triage(&pe);
+    let profile = entropy_profile(data, 160, |off| section_for_offset(&pe, off));
     let strings = extract_strings(data, options.min_string_len, options.include_string_sample);
     Ok(AnalysisReport {
         target: target.into(),
@@ -86,6 +91,7 @@ pub fn analyze_bytes(
         blake3: blake3_hex(data),
         pe,
         triage,
+        entropy_profile: profile,
         strings,
     })
 }

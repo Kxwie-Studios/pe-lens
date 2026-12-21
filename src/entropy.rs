@@ -1,3 +1,4 @@
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 const MD5_SHIFTS: [u32; 64] = [
@@ -25,6 +26,13 @@ const MD5_K: [u32; 64] = [
     0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
     0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
 ];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EntropySample {
+    pub offset: usize,
+    pub entropy: f64,
+    pub section: String,
+}
 
 pub fn shannon_entropy(data: &[u8]) -> f64 {
     if data.is_empty() {
@@ -70,6 +78,56 @@ pub fn peak_window_entropy(data: &[u8], window: usize, step: usize) -> f64 {
         }
     }
     peak
+}
+
+pub fn entropy_profile<F>(data: &[u8], max_points: usize, section_lookup: F) -> Vec<EntropySample>
+where
+    F: Fn(usize) -> String,
+{
+    if data.is_empty() || max_points == 0 {
+        return Vec::new();
+    }
+    let points = max_points.clamp(16, 240);
+    let window = (data.len() / points).clamp(256, 4096).min(data.len());
+    if data.len() <= window {
+        return vec![EntropySample {
+            offset: 0,
+            entropy: shannon_entropy(data),
+            section: section_lookup(0),
+        }];
+    }
+    let span = data.len() - window;
+    let count = points.min(span + 1);
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let offset = if count == 1 {
+            0
+        } else {
+            (i * span) / (count - 1)
+        };
+        let slice = &data[offset..offset + window];
+        out.push(EntropySample {
+            offset,
+            entropy: shannon_entropy(slice),
+            section: section_lookup(offset + window / 2),
+        });
+    }
+    out
+}
+
+pub fn sparkline(samples: &[EntropySample], width: usize) -> String {
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    if samples.is_empty() || width == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity(width);
+    for i in 0..width {
+        let idx = (i * samples.len()) / width;
+        let e = samples[idx.min(samples.len() - 1)].entropy;
+        let level = ((e / 8.0) * 7.0).round().clamp(0.0, 7.0) as usize;
+        out.push(BARS[level]);
+    }
+    out
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -157,10 +215,13 @@ mod tests {
     }
 
     #[test]
-    fn entropy_bounds_hold() {
+    fn entropy_bounds_and_profile_hold() {
         assert_eq!(shannon_entropy(&[]), 0.0);
         assert_eq!(shannon_entropy(&[0x41; 1024]), 0.0);
         let uniform: Vec<u8> = (0..=255).collect();
         assert_eq!(shannon_entropy(&uniform), 8.0);
+        let samples = entropy_profile(&vec![0x55; 4096], 32, |_| ".text".to_string());
+        assert_eq!(samples.len(), 32);
+        assert_eq!(sparkline(&samples, 8).chars().count(), 8);
     }
 }
