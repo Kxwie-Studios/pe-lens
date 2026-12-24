@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod clr;
 pub mod crypto;
 pub mod diff;
 pub mod disasm;
@@ -19,7 +20,7 @@ use serde::Serialize;
 
 use crate::crypto::{scan_crypto_constants, CryptoFinding};
 use crate::entropy::{blake3_hex, byte_histogram, entropy_profile, sha256_hex, ByteHistogram, EntropySample};
-use crate::heuristics::{evaluate_triage, TriageReport};
+use crate::heuristics::{evaluate_triage_with_crypto, TriageReport};
 use crate::pe::{parse_pe, section_for_offset, PeError, PeInfo};
 use crate::strings::{extract_strings_with_sections, StringTriage};
 use crate::yara::generate_yara;
@@ -89,10 +90,10 @@ pub fn analyze_bytes(
     options: &AnalyzeOptions,
 ) -> Result<AnalysisReport, PeError> {
     let pe = parse_pe(data)?;
-    let triage = evaluate_triage(&pe, data);
     let profile = entropy_profile(data, 160, |off| section_for_offset(&pe, off));
     let histogram = byte_histogram(data);
     let crypto_constants = scan_crypto_constants(data, &pe);
+    let triage = evaluate_triage_with_crypto(&pe, data, &crypto_constants);
     let strings = extract_strings_with_sections(
         data,
         options.min_string_len,

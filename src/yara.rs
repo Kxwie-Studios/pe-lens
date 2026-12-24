@@ -30,21 +30,24 @@ pub fn generate_yara(report: &AnalysisReport) -> String {
         report.triage.score, report.triage.verdict
     );
 
-    let mut string_vars = Vec::new();
+    let mut has_ep = false;
+    let mut has_pdb = false;
+    let mut ioc_count = 0usize;
+    let mut other_vars = Vec::new();
     let mut strings_block = String::new();
 
-    if report.pe.entry_bytes_hex.len() >= 16 {
-        let hex_len = report.pe.entry_bytes_hex.len().min(48);
-        let spaced = format_hex_pairs(&report.pe.entry_bytes_hex[..hex_len]);
-        let _ = writeln!(strings_block, "        $ep = {{ {spaced} }}");
-        string_vars.push("$ep".to_string());
+    if report.pe.entry_point_rva != 0 && report.pe.entry_bytes_hex.len() >= 16 {
+        let ep_pattern = format_ep_pattern_with_wildcards(&report.pe.entry_bytes_hex, 24);
+        let _ = writeln!(strings_block, "        $ep = {{ {ep_pattern} }}");
+        has_ep = true;
     }
 
     if let Some(pdb) = &report.pe.pdb_path {
         let pdb_name = pdb.rsplit(['\\', '/']).next().unwrap_or(pdb);
         if pdb_name.len() >= 5 {
             let _ = writeln!(strings_block, "        $pdb = \"{}\" ascii nocase", escape_yara(pdb_name));
-            string_vars.push("$pdb".to_string());
+            other_vars.push("$pdb".to_string());
+            has_pdb = true;
         }
     }
 
@@ -56,7 +59,8 @@ pub fn generate_yara(report: &AnalysisReport) -> String {
                 "        {var} = \"{}\" ascii wide",
                 escape_yara(&ind.value)
             );
-            string_vars.push(var);
+            other_vars.push(var);
+            ioc_count += 1;
         }
     }
 
@@ -72,11 +76,21 @@ pub fn generate_yara(report: &AnalysisReport) -> String {
     if let Some(imphash) = &report.pe.imphash {
         conds.push(format!("pe.imphash() == \"{imphash}\""));
     }
-    if string_vars.len() == 1 {
-        conds.push(string_vars[0].clone());
-    } else if string_vars.len() > 1 {
-        let need = string_vars.len().div_ceil(2);
-        conds.push(format!("{need} of them"));
+    if has_ep {
+        conds.push("$ep at pe.entry_point".to_string());
+    }
+    if other_vars.len() == 1 {
+        conds.push(other_vars[0].clone());
+    } else if other_vars.len() > 1 {
+        let need = other_vars.len().div_ceil(2);
+        let mut set_parts = Vec::new();
+        if has_pdb {
+            set_parts.push("$pdb");
+        }
+        if ioc_count > 0 {
+            set_parts.push("$ioc_*");
+        }
+        conds.push(format!("{need} of ({})", set_parts.join(", ")));
     }
 
     let _ = writeln!(out, "    condition:");
@@ -118,17 +132,34 @@ fn escape_yara(s: &str) -> String {
     out
 }
 
-fn format_hex_pairs(hex: &str) -> String {
+fn format_ep_pattern_with_wildcards(hex: &str, max_bytes: usize) -> String {
+    let mut raw = Vec::with_capacity(max_bytes);
     let bytes = hex.as_bytes();
-    let mut out = String::with_capacity(hex.len() + hex.len() / 2);
     let mut i = 0;
-    while i + 1 < bytes.len() {
-        if !out.is_empty() {
-            out.push(' ');
+    while i + 1 < bytes.len() && raw.len() < max_bytes {
+        if let Ok(s) = std::str::from_utf8(&bytes[i..i + 2]) {
+            if let Ok(b) = u8::from_str_radix(s, 16) {
+                raw.push(b);
+            }
         }
-        out.push(bytes[i] as char);
-        out.push(bytes[i + 1] as char);
         i += 2;
     }
-    out
+
+    let mut tokens: Vec<String> = Vec::with_capacity(raw.len());
+    let mut p = 0;
+    while p < raw.len() {
+        let b = raw[p];
+        if (b == 0xe8 || b == 0xe9) && p + 4 < raw.len() {
+            tokens.push(format!("{b:02x}"));
+            tokens.push("??".into());
+            tokens.push("??".into());
+            tokens.push("??".into());
+            tokens.push("??".into());
+            p += 5;
+        } else {
+            tokens.push(format!("{b:02x}"));
+            p += 1;
+        }
+    }
+    tokens.join(" ")
 }

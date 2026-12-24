@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.3.0
+
+### Added
+- **EntryPoint Control-Flow Graph (`src/disasm.rs`, GUI CFG Graph toggle)**: builds basic blocks and typed edges (`branch_taken`, `jump`, `fallthrough`, `backedge`) over up to 64 EntryPoint instructions (512 bytes) and renders a clickable interactive SVG CFG in `Sections, Disasm & Hex`.
+- **IAT Symbol Resolution & Pure-Rust ARM64 Disassembler**: resolves `call/jmp/mov [rip+...]` (x64), `[abs32]` (x86), and `adrp + ldr/add` (ARM64) EntryPoint references against standard and delay-load IAT slots (`DLL!Func`), plus full pure-Rust ARM64 EntryPoint decoding.
+- **`.NET` CLR Metadata Parser (`src/clr.rs`)**: parses `IMAGE_COR20_HEADER`, `BSJB` metadata root, runtime version, `#~`/`#-` streams, `Assembly`/`AssemblyRef` names, and `TypeDef`/`MethodDef` counts; scores obfuscated `#-` uncompressed tables in triage.
+- **Live Binary Pattern Search (`GET /api/search`)**: wildcard hex (`4d 5a ?? 00`), ASCII, and UTF-16LE search across the raw binary with click-to-jump hits in the Hex Browser.
+- **Multi-File GUI & Batch CLI (`pe-lens ui a.exe b.exe`, `pe-lens batch <paths...> [--recursive] [--json]`)**: preload multiple binaries into tabs for instant diffing or scan directories in batch mode.
+- **Per-Session CSRF Token & `RSDS` PDB GUID/Age**: protects mutating localhost `POST` routes with `X-PE-Lens-Token`, adds 15s socket timeouts and bounded header parsing, and extracts CodeView `RSDS` GUID + age.
+
+### Fixed
+- Fixed x86/x64 decoder edge cases (`0xA0..=0xA3` moffs, 32-bit `0x40..=0x4F` `inc/dec`, `0x0F 0x57` `xorps`/`xorpd`, `0x0F 0xEF` `pxor`, `0x69`/`0x6B` `imul`, `0xD0..=0xD3` shifts, `0x66 0x68` `push imm16`, `41 90` `xchg r8d, eax`, and disp-only `fs:[0x30]`/`gs:[0x60]` PEB/TEB detection).
+- Anchored YARA `$ep` rules with `$ep at pe.entry_point`, wildcarded `E8`/`E9` rel32 offsets, fixed YARA control-character escaping, and prevented unreferenced `$ep` when `entry_point_rva == 0`.
+- Fixed UTF-16BE string overlap against UTF-16LE and flushed trailing UTF-16BE runs at EOF; fixed odd-`e_lfanew` PE checksum folding; aligned Rich Header `0x0104` tool ID with `pefile` (`Utc1900_C`); raised export parsing cap to 16,384 with aliased export names; added Mandiant `ws2_32`/`wsock32`/`oleaut32` ordinal resolution to `imphash`; validated `VS_VERSION_INFO` string headers; scored `privilege_creds`, `evasion_hooks`, and `crypto_constants` in triage.
+- Fixed UI template placeholder ordering (`__INITIAL_REPORTS_JSON__`), in-place Hex Browser paging (preserving scroll position), decimal/hex jump parsing, tab-close diff index clamping, API graph DLL sorting by `tagged_count`, and always-visible error toasts.
+
 ## v2.2.0
 
 ### Added

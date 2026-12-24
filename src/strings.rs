@@ -84,6 +84,7 @@ where
 
     let mut wide_run = String::new();
     let mut wide_start = 0usize;
+    let mut le_candidates: Vec<(usize, usize, String)> = Vec::new();
     let mut i = 0usize;
     while i + 1 < data.len() {
         let lo = data[i];
@@ -96,38 +97,22 @@ where
             i += 2;
         } else {
             if wide_run.len() >= min_len {
-                utf16_count += 1;
-                record_string(
-                    &wide_run,
-                    wide_start,
-                    include_sample,
-                    40,
-                    &mut wide_sample,
-                    &mut indicators,
-                    &mut seen_indicators,
-                    &section_lookup,
-                );
+                let end = wide_start + wide_run.len() * 2;
+                le_candidates.push((wide_start, end, std::mem::take(&mut wide_run)));
+            } else {
+                wide_run.clear();
             }
-            wide_run.clear();
             i += 1;
         }
     }
     if wide_run.len() >= min_len {
-        utf16_count += 1;
-        record_string(
-            &wide_run,
-            wide_start,
-            include_sample,
-            40,
-            &mut wide_sample,
-            &mut indicators,
-            &mut seen_indicators,
-            &section_lookup,
-        );
+        let end = wide_start + wide_run.len() * 2;
+        le_candidates.push((wide_start, end, wide_run));
     }
 
     let mut be_run = String::new();
     let mut be_start = 0usize;
+    let mut be_candidates: Vec<(usize, usize, String)> = Vec::new();
     let mut j = 0usize;
     while j + 1 < data.len() {
         let hi = data[j];
@@ -140,21 +125,73 @@ where
             j += 2;
         } else {
             if be_run.len() >= min_len && be_run.len() >= 6 {
-                utf16_count += 1;
-                record_string(
-                    &be_run,
-                    be_start,
-                    include_sample,
-                    40,
-                    &mut wide_sample,
-                    &mut indicators,
-                    &mut seen_indicators,
-                    &section_lookup,
-                );
+                let end = be_start + be_run.len() * 2;
+                be_candidates.push((be_start, end, std::mem::take(&mut be_run)));
+            } else {
+                be_run.clear();
             }
-            be_run.clear();
             j += 1;
         }
+    }
+    if be_run.len() >= min_len && be_run.len() >= 6 {
+        let end = be_start + be_run.len() * 2;
+        be_candidates.push((be_start, end, be_run));
+    }
+
+    let mut le_superseded = vec![false; le_candidates.len()];
+    let mut kept_be: Vec<(usize, String)> = Vec::new();
+    for (be_s, be_e, be_str) in be_candidates {
+        let mut idx = le_candidates.partition_point(|&(_, le_e, _)| le_e <= be_s);
+        let mut keep_be = true;
+        let mut beat_indices = Vec::new();
+        while idx < le_candidates.len() {
+            let (le_s, _le_e, ref le_str) = le_candidates[idx];
+            if le_s >= be_e {
+                break;
+            }
+            if be_str.len() > le_str.len() {
+                beat_indices.push(idx);
+            } else {
+                keep_be = false;
+                break;
+            }
+            idx += 1;
+        }
+        if keep_be {
+            for k in beat_indices {
+                le_superseded[k] = true;
+            }
+            kept_be.push((be_s, be_str));
+        }
+    }
+
+    for ((le_s, _, le_str), sup) in le_candidates.into_iter().zip(le_superseded) {
+        if !sup {
+            utf16_count += 1;
+            record_string(
+                &le_str,
+                le_s,
+                include_sample,
+                40,
+                &mut wide_sample,
+                &mut indicators,
+                &mut seen_indicators,
+                &section_lookup,
+            );
+        }
+    }
+    for (be_s, be_str) in kept_be {
+        utf16_count += 1;
+        record_string(
+            &be_str,
+            be_s,
+            include_sample,
+            40,
+            &mut wide_sample,
+            &mut indicators,
+            &mut seen_indicators,
+            &section_lookup,
+        );
     }
 
     let mut sample = ascii_sample;

@@ -1,16 +1,29 @@
 use crate::AnalysisReport;
 
 pub fn render_html(initial_report: Option<&AnalysisReport>, live_mode: bool) -> String {
-    let initial_json = match initial_report {
-        Some(r) => serde_json::to_string(r)
-            .unwrap_or_else(|_| "null".to_string())
-            .replace("</", "<\\/"),
-        None => "null".to_string(),
+    match initial_report {
+        Some(r) => render_html_session(std::slice::from_ref(r), live_mode, ""),
+        None => render_html_session(&[], live_mode, ""),
+    }
+}
+
+pub fn render_html_session(
+    initial_reports: &[AnalysisReport],
+    live_mode: bool,
+    csrf_token: &str,
+) -> String {
+    let initial_json = if initial_reports.is_empty() {
+        "[]".to_string()
+    } else {
+        serde_json::to_string(initial_reports)
+            .unwrap_or_else(|_| "[]".to_string())
+            .replace("</", "<\\/")
     };
 
     let template = include_str!("ui_template.html");
     template
-        .replace("__INITIAL_REPORT_JSON__", &initial_json)
-        .replace("__LIVE_MODE__", if live_mode { "true" } else { "false" })
         .replace("__PE_LENS_VERSION__", env!("CARGO_PKG_VERSION"))
+        .replace("__LIVE_MODE__", if live_mode { "true" } else { "false" })
+        .replace("__CSRF_TOKEN__", csrf_token)
+        .replace("__INITIAL_REPORTS_JSON__", &initial_json)
 }

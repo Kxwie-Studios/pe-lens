@@ -91,6 +91,15 @@ tr.clickable{cursor:pointer}tr.clickable:hover{background:var(--card-h)}
 .chk-row label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
 .disasm-mnem{color:var(--info);font-weight:600}
 .disasm-note{color:var(--warn);font-size:11px}
+.toast{position:fixed;right:18px;bottom:18px;z-index:50;max-width:440px;padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,var(--bad) 45%,transparent);background:var(--elev);color:var(--ink);font-size:12.5px;box-shadow:0 12px 32px rgba(0,0,0,.45);display:flex;align-items:center;gap:10px}
+.toast.info{border-color:color-mix(in srgb,var(--info) 45%,transparent)}
+.toast .toast-x{border:none;background:transparent;color:var(--ink3);font-size:15px;line-height:1;padding:2px 4px}
+.toast .toast-x:hover{color:var(--ink)}
+.cfg-wrap{border:1px solid var(--bd);border-radius:9px;background:var(--elev);overflow:auto;max-height:380px;padding:10px}
+.cfg-node{cursor:pointer}
+.cfg-node:hover rect{stroke:var(--info)}
+.search-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;padding:10px 12px;border:1px solid var(--bd);border-radius:9px;background:var(--elev)}
+.search-hits{max-height:170px;overflow:auto;margin-top:8px;border:1px solid var(--bd);border-radius:8px;background:var(--elev)}
 select{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--elev);font-size:12px}
 .hidden{display:none!important}
 @media(max-width:960px){.grid-hero,.grid-charts,.diff-grid{grid-template-columns:1fr}.kv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -116,10 +125,15 @@ select{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);b
 <main class="wrap">
   <section class="dropzone hidden" id="dropzone">
     <h2>Drop Windows PE binaries to inspect</h2>
-    <p>Memory-safe PE32 / PE32+ reverse-engineering workstation in pure Rust: EntryPoint x86/x64 disassembly, crypto constant scanning, sliding-window entropy &amp; byte histogram, clickable DLL-to-API graphs, resources/manifests, live full-file hex browser, YARA rule generation, and binary diffing.</p>
+    <p>Memory-safe PE32 / PE32+ reverse-engineering workstation in pure Rust: EntryPoint x86/x64/ARM64 disassembly &amp; CFG graph, IAT call resolution, .NET CLR metadata, crypto constant scanning, sliding-window entropy &amp; byte histogram, clickable DLL-to-API graphs, live hex search &amp; paging, YARA rule generation, and binary diffing.</p>
     <button class="btn primary" id="drop-pick-btn" type="button">Open .exe / .dll / .sys</button>
     <div class="muted" id="upload-error" style="margin-top:12px;color:var(--bad)"></div>
   </section>
+
+  <div class="toast hidden" id="toast-banner" role="alert" aria-live="polite">
+    <span id="toast-msg" style="flex:1"></span>
+    <button type="button" class="toast-x" id="toast-close" aria-label="Dismiss">×</button>
+  </div>
 
   <div id="workspace" class="hidden" style="display:grid;gap:16px">
     <section class="grid-hero">
@@ -179,14 +193,17 @@ select{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);b
 
 <script>
 const LIVE_MODE = __LIVE_MODE__;
-const INITIAL = __INITIAL_REPORT_JSON__;
+const CSRF_TOKEN = "__CSRF_TOKEN__";
+const INITIAL_REPORTS = __INITIAL_REPORTS_JSON__;
 
 const state = {
-  reports: INITIAL ? [INITIAL] : [],
+  reports: Array.isArray(INITIAL_REPORTS) ? INITIAL_REPORTS : [],
   activeIdx: 0,
   activeTab: "findings",
   leftChartMode: "entropy",
+  disasmMode: "table",
   selectedHex: { kind: "entrypoint", secIdx: -1, offset: 0, label: "", hex: "", baseAddr: 0, fileSize: 0 },
+  binSearch: { mode: "hex", query: "", hits: null, truncated: false, error: "" },
   graphFilter: null,
   importQuery: "",
   expandedDlls: new Set(),
@@ -197,6 +214,29 @@ const state = {
   diffBase: 0,
   diffCand: 1
 };
+
+let toastTimer = null;
+function showToast(msg, isInfo = false) {
+  const b = el("toast-banner"), m = el("toast-msg");
+  if (!b || !m) return;
+  b.classList.toggle("info", Boolean(isInfo));
+  m.textContent = msg;
+  b.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => b.classList.add("hidden"), 5500);
+}
+
+function authHeaders(extra = {}) {
+  return CSRF_TOKEN ? { ...extra, "X-PE-Lens-Token": CSRF_TOKEN } : extra;
+}
+
+function clampDiffIndices() {
+  const n = state.reports.length;
+  if (n < 2) { state.diffBase = 0; state.diffCand = 0; return; }
+  state.diffBase = Math.max(0, Math.min(state.diffBase, n - 1));
+  state.diffCand = Math.max(0, Math.min(state.diffCand, n - 1));
+  if (state.diffBase === state.diffCand) state.diffCand = (state.diffBase + 1) % n;
+}
 
 const el = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -221,11 +261,14 @@ function init() {
       } catch {}
     };
     el("quit-btn").onclick = async () => {
-      try { await fetch("/api/shutdown", { method: "POST" }); } catch {}
+      try { await fetch("/api/shutdown", { method: "POST", headers: authHeaders() }); } catch {}
       document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;font-family:var(--sans);color:var(--ink2)"><div><h2 style="color:var(--ink);margin:0 0 6px;text-align:center">pe-lens stopped</h2><p style="margin:0;text-align:center">You can close this window.</p></div></div>`;
       setTimeout(() => window.close(), 200);
     };
   }
+  const tc = el("toast-close");
+  if (tc) tc.onclick = () => el("toast-banner").classList.add("hidden");
+  clampDiffIndices();
   el("theme-btn").onclick = () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
@@ -273,9 +316,21 @@ function resetHexToEntrypoint() {
   };
 }
 
-async function jumpHexToOffset(offset, titleHint) {
+function updateHexViewInPlace() {
+  const lbl = el("hex-label");
+  const dump = el("hex-dump");
+  if (lbl && dump) {
+    lbl.textContent = state.selectedHex.label;
+    dump.textContent = formatHexDump(state.selectedHex.hex, state.selectedHex.baseAddr);
+    return true;
+  }
+  return false;
+}
+
+async function jumpHexToOffset(offset, titleHint, stayInPlace = false) {
   const r = currentReport();
   if (!r) return;
+  const switching = state.activeTab !== "sections";
   state.activeTab = "sections";
   updateTabButtons();
   const off = Math.max(0, Math.min(r.file_size > 0 ? r.file_size - 1 : 0, Math.floor(offset)));
@@ -294,10 +349,16 @@ async function jumpHexToOffset(offset, titleHint) {
           baseAddr: d.offset,
           fileSize: d.file_size
         };
+        if (stayInPlace && !switching && updateHexViewInPlace()) return;
         renderTabPanel();
         return;
+      } else {
+        const err = await resp.json().catch(() => ({}));
+        showToast(err.error || `Hex read failed (HTTP ${resp.status})`);
       }
-    } catch {}
+    } catch (e) {
+      showToast(`Hex read failed: ${e.message}`);
+    }
   }
   const secIdx = r.pe.sections.findIndex(s => s.raw_size > 0 && off >= s.raw_offset && off < s.raw_offset + s.raw_size);
   if (secIdx >= 0) {
@@ -314,12 +375,16 @@ async function jumpHexToOffset(offset, titleHint) {
   } else {
     resetHexToEntrypoint();
   }
+  if (stayInPlace && !switching && updateHexViewInPlace()) return;
   renderTabPanel();
 }
 
-async function jumpHexToRva(rva) {
+async function jumpHexToRva(rva, stayInPlace = false) {
   const r = currentReport();
   if (!r) return;
+  const switching = state.activeTab !== "sections";
+  state.activeTab = "sections";
+  updateTabButtons();
   if (LIVE_MODE) {
     try {
       const resp = await fetch(`/api/hex?sha=${encodeURIComponent(r.sha256)}&rva=${rva}&len=512`);
@@ -334,13 +399,19 @@ async function jumpHexToRva(rva) {
           baseAddr: d.offset,
           fileSize: d.file_size
         };
+        if (stayInPlace && !switching && updateHexViewInPlace()) return;
         renderTabPanel();
         return;
+      } else {
+        const err = await resp.json().catch(() => ({}));
+        showToast(err.error || `RVA ${hex(rva)} is not mapped to file bytes`);
       }
-    } catch {}
+    } catch (e) {
+      showToast(`RVA lookup failed: ${e.message}`);
+    }
   }
   const sec = r.pe.sections.find(s => rva >= s.virtual_address && rva < s.virtual_address + Math.max(s.virtual_size, s.raw_size));
-  if (sec) jumpHexToOffset(sec.raw_offset + (rva - sec.virtual_address), sec.name);
+  if (sec) jumpHexToOffset(sec.raw_offset + (rva - sec.virtual_address), sec.name, stayInPlace);
 }
 
 function setupUpload() {
@@ -362,7 +433,7 @@ async function uploadFiles(files) {
       const buf = await file.arrayBuffer();
       const resp = await fetch(`/api/analyze?name=${encodeURIComponent(file.name)}`, {
         method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
+        headers: authHeaders({ "Content-Type": "application/octet-stream" }),
         body: buf
       });
       const data = await resp.json();
@@ -372,13 +443,17 @@ async function uploadFiles(files) {
       state.graphFilter = null;
       state.expandedDlls.clear();
       state.showAllExports = false;
+      state.binSearch.hits = null;
+      state.binSearch.error = "";
       resetHexToEntrypoint();
       if (state.reports.length >= 2) {
         state.diffBase = state.reports.length - 2;
         state.diffCand = state.reports.length - 1;
       }
     } catch (err) {
-      el("upload-error").textContent = `Analysis failed (${file.name}): ${err.message}`;
+      const msg = `Analysis failed (${file.name}): ${err.message}`;
+      el("upload-error").textContent = msg;
+      showToast(msg);
     }
   }
   renderAll();
@@ -416,6 +491,8 @@ function renderSampleTabs() {
       state.graphFilter = null;
       state.expandedDlls.clear();
       state.showAllExports = false;
+      state.binSearch.hits = null;
+      state.binSearch.error = "";
       resetHexToEntrypoint();
       renderAll();
     };
@@ -427,6 +504,9 @@ function renderSampleTabs() {
       state.reports.splice(idx, 1);
       if (state.activeIdx >= state.reports.length) state.activeIdx = Math.max(0, state.reports.length - 1);
       if (state.activeTab === "diff" && state.reports.length < 2) state.activeTab = "findings";
+      clampDiffIndices();
+      state.binSearch.hits = null;
+      state.binSearch.error = "";
       resetHexToEntrypoint();
       renderAll();
     };
@@ -472,7 +552,10 @@ function renderOverview(r) {
     ["BLAKE3", r.blake3],
     ["Imphash", pe.imphash || "none"]
   ];
-  if (pe.pdb_path) hashes.push(["PDB", pe.pdb_path]);
+  if (pe.pdb_path) {
+    const pdbExtra = pe.pdb_guid ? `${pe.pdb_path}  [GUID ${pe.pdb_guid} · age ${pe.pdb_age ?? 0}]` : pe.pdb_path;
+    hashes.push(["PDB", pdbExtra]);
+  }
 
   const csumBadge = pe.checksum_stored === 0
     ? `<span class="pill off">CheckSum: none</span>`
@@ -690,7 +773,10 @@ function renderApiGraph(r) {
   const box = el("api-graph-box");
   const detail = el("api-graph-detail");
   const linkedDllNames = new Set(g.links.map(l => l.dll));
-  const dlls = g.dlls.filter(d => linkedDllNames.has(d.name)).slice(0, 10);
+  const dlls = g.dlls
+    .filter(d => linkedDllNames.has(d.name))
+    .sort((a, b) => (b.tagged_count - a.tagged_count) || (b.import_count - a.import_count))
+    .slice(0, 10);
   const buckets = g.buckets;
 
   if (!buckets.length || !dlls.length) {
@@ -820,13 +906,38 @@ function indexSections(sections) {
   return { map, keys };
 }
 
+function formatEpWildcardHex(hexStr, maxBytes) {
+  const raw = [];
+  for (let i = 0; i + 1 < hexStr.length && raw.length < maxBytes; i += 2) {
+    const b = parseInt(hexStr.slice(i, i + 2), 16);
+    if (!Number.isNaN(b)) raw.push(b);
+  }
+  const out = [];
+  for (let p = 0; p < raw.length;) {
+    const b = raw[p];
+    if ((b === 0xe8 || b === 0xe9) && p + 4 < raw.length) {
+      out.push(b.toString(16).padStart(2, "0"), "??", "??", "??", "??");
+      p += 5;
+    } else {
+      out.push(b.toString(16).padStart(2, "0"));
+      p += 1;
+    }
+  }
+  return out.join(" ");
+}
+
 function buildCustomYara(r) {
   const o = state.yaraOpts;
   const base = shortName(r.target);
   const ident = base.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "sample";
   const maxKb = Math.ceil(Math.max(65536, r.file_size * 1.25) / 1024);
-  const escY = s => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  const pairs = h => h.match(/.{1,2}/g)?.join(" ") || "";
+  const escY = s => String(s)
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t")
+    .replace(/[\x00-\x1f\x7f]/g, "");
 
   let out = `import "pe"\n\nrule pe_lens_${ident} {\n    meta:\n`;
   out += `        generator = "pe-lens v__PE_LENS_VERSION__"\n`;
@@ -834,23 +945,32 @@ function buildCustomYara(r) {
   out += `        sha256 = "${r.sha256}"\n`;
   out += `        blake3 = "${r.blake3}"\n`;
   if (r.pe.imphash) out += `        imphash = "${r.pe.imphash}"\n`;
+  out += `        arch = "${escY(r.pe.machine)}"\n`;
   out += `        triage = "${r.triage.score}/100 (${r.triage.verdict})"\n`;
 
-  const vars = [];
+  let hasEp = false;
+  let hasPdb = false;
+  let iocCount = 0;
+  const otherVars = [];
   let strs = "";
-  if (o.ep && r.pe.entry_bytes_hex && r.pe.entry_bytes_hex.length >= 16) {
-    strs += `        $ep = { ${pairs(r.pe.entry_bytes_hex.slice(0, 48))} }\n`;
-    vars.push("$ep");
+  if (o.ep && r.pe.entry_point_rva !== 0 && r.pe.entry_bytes_hex && r.pe.entry_bytes_hex.length >= 16) {
+    strs += `        $ep = { ${formatEpWildcardHex(r.pe.entry_bytes_hex, 24)} }\n`;
+    hasEp = true;
   }
   if (o.iocs) {
     if (r.pe.pdb_path) {
       const pdb = shortName(r.pe.pdb_path);
-      if (pdb.length >= 5) { strs += `        $pdb = "${escY(pdb)}" ascii nocase\n`; vars.push("$pdb"); }
+      if (pdb.length >= 5) {
+        strs += `        $pdb = "${escY(pdb)}" ascii nocase\n`;
+        otherVars.push("$pdb");
+        hasPdb = true;
+      }
     }
     (r.strings.indicators || []).slice(0, 5).forEach((ind, idx) => {
       if (ind.value.length >= 6 && ind.value.length <= 120) {
         strs += `        $ioc_${idx} = "${escY(ind.value)}" ascii wide\n`;
-        vars.push(`$ioc_${idx}`);
+        otherVars.push(`$ioc_${idx}`);
+        iocCount++;
       }
     });
   }
@@ -859,11 +979,135 @@ function buildCustomYara(r) {
   const conds = ["uint16(0) == 0x5A4D"];
   if (o.filesize) conds.push(`filesize < ${maxKb}KB`);
   if (o.imphash && r.pe.imphash) conds.push(`pe.imphash() == "${r.pe.imphash}"`);
-  if (vars.length === 1) conds.push(vars[0]);
-  else if (vars.length > 1) conds.push(`${Math.ceil(vars.length / 2)} of them`);
+  if (hasEp) conds.push("$ep at pe.entry_point");
+  if (otherVars.length === 1) conds.push(otherVars[0]);
+  else if (otherVars.length > 1) {
+    const setParts = [];
+    if (hasPdb) setParts.push("$pdb");
+    if (iocCount > 0) setParts.push("$ioc_*");
+    conds.push(`${Math.ceil(otherVars.length / 2)} of (${setParts.join(", ")})`);
+  }
 
   out += `    condition:\n        ${conds.join(" and\n        ")}\n}\n`;
   return out;
+}
+
+function renderEntryCfgSvg(cfg) {
+  if (!cfg || !cfg.blocks || !cfg.blocks.length) {
+    return `<p class="muted" style="margin:6px">No control-flow blocks built for this entrypoint.</p>`;
+  }
+  const blocks = cfg.blocks;
+  const edges = cfg.edges || [];
+  const adj = new Map();
+  blocks.forEach(b => adj.set(b.id, []));
+  edges.forEach(e => { if (adj.has(e.from)) adj.get(e.from).push(e.to); });
+
+  const level = new Map([[blocks[0].id, 0]]);
+  const queue = [blocks[0].id];
+  while (queue.length) {
+    const cur = queue.shift();
+    const d = level.get(cur);
+    for (const nxt of (adj.get(cur) || [])) {
+      if (!level.has(nxt)) { level.set(nxt, d + 1); queue.push(nxt); }
+    }
+  }
+  let maxLvl = Math.max(...level.values(), 0);
+  blocks.forEach(b => { if (!level.has(b.id)) { maxLvl += 1; level.set(b.id, maxLvl); } });
+
+  const layers = [];
+  blocks.forEach(b => {
+    const lv = level.get(b.id);
+    while (layers.length <= lv) layers.push([]);
+    layers[lv].push(b);
+  });
+
+  const nodeW = 248, padX = 28, padY = 34, margin = 20;
+  const maxCols = Math.max(...layers.map(l => l.length), 1);
+  const svgW = Math.max(580, margin * 2 + maxCols * nodeW + (maxCols - 1) * padX);
+  const pos = new Map();
+  let curY = margin;
+  for (const row of layers) {
+    const rowW = row.length * nodeW + (row.length - 1) * padX;
+    const startX = (svgW - rowW) / 2;
+    let rowMaxH = 0;
+    row.forEach((b, idx) => {
+      const lines = (b.preview || []).slice(0, 4);
+      const h = 34 + Math.max(1, lines.length) * 15 + 10;
+      pos.set(b.id, { x: startX + idx * (nodeW + padX), y: curY, w: nodeW, h, b, lines });
+      if (h > rowMaxH) rowMaxH = h;
+    });
+    curY += rowMaxH + padY;
+  }
+  const svgH = Math.max(180, curY + margin);
+
+  const edgeColor = k => k === "branch_taken" ? "#34d399" : k === "jump" ? "#60a5fa" : k === "backedge" ? "#f59e0b" : "#9ba1ae";
+  const edgePaths = edges.map(e => {
+    const p1 = pos.get(e.from), p2 = pos.get(e.to);
+    if (!p1 || !p2) return "";
+    const col = edgeColor(e.kind);
+    const x1 = p1.x + p1.w / 2, y1 = p1.y + p1.h;
+    const x2 = p2.x + p2.w / 2, y2 = p2.y;
+    if (p2.y <= p1.y) {
+      const sideX = Math.max(p1.x + p1.w, p2.x + p2.w) + 24;
+      return `<path d="M${p1.x+p1.w},${(p1.y+p1.h/2).toFixed(1)} C${sideX},${(p1.y+p1.h/2).toFixed(1)} ${sideX},${(p2.y+p2.h/2).toFixed(1)} ${p2.x+p2.w},${(p2.y+p2.h/2).toFixed(1)}" fill="none" stroke="${col}" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#cfg-arr)"/>`;
+    }
+    const midY = (y1 + y2) / 2;
+    return `<path d="M${x1.toFixed(1)},${y1.toFixed(1)} C${x1.toFixed(1)},${midY.toFixed(1)} ${x2.toFixed(1)},${midY.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}" fill="none" stroke="${col}" stroke-width="1.6" marker-end="url(#cfg-arr)"/>`;
+  }).join("");
+
+  const nodes = blocks.map(b => {
+    const p = pos.get(b.id);
+    const stroke = b.id === 0 ? "var(--info)" : "var(--bd-h)";
+    const codeLines = p.lines.map((ln, idx) => {
+      const short = ln.length > 36 ? ln.slice(0, 35) + "…" : ln;
+      return `<text x="${(p.x+10).toFixed(1)}" y="${(p.y+42+idx*15).toFixed(1)}" fill="var(--ink2)" font-family="var(--mono)" font-size="10.5">${esc(short)}</text>`;
+    }).join("");
+    return `<g class="cfg-node" data-cfg-rva="${b.start_rva}">
+      <rect x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w}" height="${p.h}" rx="7" fill="var(--bg)" stroke="${stroke}" stroke-width="1.2"/>
+      <rect x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w}" height="24" rx="7" fill="var(--card-h)"/>
+      <text x="${(p.x+10).toFixed(1)}" y="${(p.y+15).toFixed(1)}" fill="var(--ink)" font-family="var(--mono)" font-size="10.5" font-weight="600">BB #${b.id} · ${hex(b.start_rva)}</text>
+      <text x="${(p.x+p.w-10).toFixed(1)}" y="${(p.y+15).toFixed(1)}" text-anchor="end" fill="var(--ink3)" font-family="var(--mono)" font-size="10">${b.insn_count} insns</text>
+      ${codeLines}
+    </g>`;
+  }).join("");
+
+  return `<svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" style="display:block;max-width:100%;height:auto">
+    <defs><marker id="cfg-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="var(--ink2)"/></marker></defs>
+    ${edgePaths}${nodes}
+  </svg>
+  <div class="mem-legend" style="margin-top:6px">
+    <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#34d399;margin-right:4px"></span>branch taken</span>
+    <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#60a5fa;margin-right:4px"></span>jump</span>
+    <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#9ba1ae;margin-right:4px"></span>fallthrough</span>
+    <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#f59e0b;margin-right:4px"></span>backedge</span>
+    <span class="muted">Click any block to inspect its bytes</span>
+  </div>`;
+}
+
+function renderSearchHits(r) {
+  const box = el("bin-search-hits");
+  if (!box) return;
+  const bs = state.binSearch;
+  if (bs.error) {
+    box.innerHTML = `<div class="muted" style="padding:8px 10px;color:var(--bad)">${esc(bs.error)}</div>`;
+    return;
+  }
+  if (!bs.hits) { box.innerHTML = ""; return; }
+  if (!bs.hits.length) {
+    box.innerHTML = `<div class="muted" style="padding:8px 10px">No matches found for "${esc(bs.query)}" (${esc(bs.mode)}).</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="search-hits"><table><thead><tr><th>OFFSET</th><th>RVA</th><th>SECTION</th><th>BYTES</th></tr></thead><tbody>
+    ${bs.hits.map(h => `<tr class="clickable" data-hit-off="${h.offset}" data-hit-sec="${esc(h.section)}">
+      <td class="mono">${hex(h.offset)}</td>
+      <td class="mono muted">${h.rva !== null && h.rva !== undefined ? hex(h.rva) : "—"}</td>
+      <td class="mono muted">${esc(h.section)}</td>
+      <td class="mono" style="font-size:11px;color:var(--ink2)">${esc(h.preview_hex)}</td>
+    </tr>`).join("")}
+  </tbody></table>${bs.truncated ? `<div class="muted" style="padding:6px 10px">Showing first ${bs.hits.length} matches.</div>` : ""}</div>`;
+  box.querySelectorAll("tr[data-hit-off]").forEach(tr => {
+    tr.onclick = () => jumpHexToOffset(Number(tr.dataset.hitOff), tr.dataset.hitSec, true);
+  });
 }
 
 function renderImportsResults(r) {
@@ -965,6 +1209,9 @@ function renderTabPanel() {
 
   if (state.activeTab === "sections") {
     const disasm = r.pe.entry_disasm || [];
+    const cfg = r.pe.entry_cfg;
+    const hasCfg = Boolean(cfg && cfg.blocks && cfg.blocks.length);
+    if (!hasCfg) state.disasmMode = "table";
     const hx = state.selectedHex;
     panel.innerHTML = `
       <table><thead><tr><th>NAME</th><th>RVA</th><th>VSIZE</th><th>RSIZE</th><th>PERM</th><th>ENTROPY</th><th>PEAK</th><th>BLAKE3</th></tr></thead>
@@ -986,24 +1233,46 @@ function renderTabPanel() {
       </tbody></table>
 
       ${disasm.length ? `
-        <h4 class="card-title" style="margin:16px 0 8px">EntryPoint Disassembly (${esc(r.pe.machine)} · ${disasm.length} instructions at ${hex(r.pe.entry_point_rva)})</h4>
-        <div style="max-height:280px;overflow:auto;border:1px solid var(--bd);border-radius:9px;background:var(--elev)">
-          <table><thead><tr><th>VA</th><th>RVA</th><th>BYTES</th><th>INSTRUCTION</th><th>NOTE</th></tr></thead><tbody>
-            ${disasm.map(d => `<tr>
-              <td class="mono muted" style="white-space:nowrap">${hex64(d.va)}</td>
-              <td class="mono muted">${hex(d.rva)}</td>
-              <td class="mono muted" style="font-size:11px">${esc(d.bytes_hex)}</td>
-              <td class="mono" style="white-space:nowrap"><span class="disasm-mnem">${esc(d.mnemonic)}</span> ${esc(d.operands)}</td>
-              <td class="mono disasm-note">${d.note ? `; ${esc(d.note)}` : ""}</td>
-            </tr>`).join("")}
-          </tbody></table>
-        </div>` : ""}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:16px 0 8px">
+          <h4 class="card-title" style="margin:0">EntryPoint Disassembly (${esc(r.pe.machine)} · ${disasm.length} instructions at ${hex(r.pe.entry_point_rva)}${hasCfg ? ` · ${cfg.blocks.length} CFG blocks` : ""})</h4>
+          ${hasCfg ? `<div class="tabs-bar">
+            <button type="button" class="btn ${state.disasmMode==="table"?"active":""}" id="disasm-mode-tbl">Table</button>
+            <button type="button" class="btn ${state.disasmMode==="cfg"?"active":""}" id="disasm-mode-cfg">CFG Graph</button>
+          </div>` : ""}
+        </div>
+        ${state.disasmMode === "cfg" && hasCfg ? `
+          <div class="cfg-wrap" id="cfg-wrap">${renderEntryCfgSvg(cfg)}</div>
+        ` : `
+          <div style="max-height:280px;overflow:auto;border:1px solid var(--bd);border-radius:9px;background:var(--elev)">
+            <table><thead><tr><th>VA</th><th>RVA</th><th>BYTES</th><th>INSTRUCTION</th><th>NOTE</th></tr></thead><tbody>
+              ${disasm.map(d => `<tr>
+                <td class="mono muted" style="white-space:nowrap">${hex64(d.va)}</td>
+                <td class="mono muted">${hex(d.rva)}</td>
+                <td class="mono muted" style="font-size:11px">${esc(d.bytes_hex)}</td>
+                <td class="mono" style="white-space:nowrap"><span class="disasm-mnem">${esc(d.mnemonic)}</span> ${esc(d.operands)}</td>
+                <td class="mono disasm-note">${d.note ? `; ${esc(d.note)}` : ""}</td>
+              </tr>`).join("")}
+            </tbody></table>
+          </div>`}` : ""}
+
+      ${LIVE_MODE ? `
+        <div class="search-bar">
+          <span class="mono muted" style="font-size:11.5px">Binary Search:</span>
+          <select id="bin-search-mode">
+            <option value="hex" ${state.binSearch.mode==="hex"?"selected":""}>Hex (?? wildcards)</option>
+            <option value="ascii" ${state.binSearch.mode==="ascii"?"selected":""}>ASCII</option>
+            <option value="utf16" ${state.binSearch.mode==="utf16"?"selected":""}>UTF-16LE</option>
+          </select>
+          <input class="search mono" id="bin-search-inp" style="flex:1;min-width:200px" value="${esc(state.binSearch.query)}" placeholder="e.g. 4d 5a ?? 00 or VirtualAlloc">
+          <button class="btn primary" id="bin-search-btn" type="button">Search</button>
+        </div>
+        <div id="bin-search-hits"></div>` : ""}
 
       <div class="hex-toolbar">
-        <span class="mono muted">${esc(hx.label)}</span>
+        <span class="mono muted" id="hex-label">${esc(hx.label)}</span>
         <div class="tabs-bar">
           ${LIVE_MODE ? `
-            <input class="search mono" id="hex-jump-inp" style="min-width:150px" placeholder="0x offset or rva:0x…">
+            <input class="search mono" id="hex-jump-inp" style="min-width:160px" placeholder="0x hex, decimal, or rva:0x…">
             <button class="btn" id="hex-jump-btn" type="button">Jump</button>
             <button class="btn" id="hex-prev-btn" type="button">← Prev 512B</button>
             <button class="btn" id="hex-next-btn" type="button">Next 512B →</button>
@@ -1012,33 +1281,70 @@ function renderTabPanel() {
           ${r.pe.overlay ? `<button class="btn" id="hex-ov-btn" type="button">Overlay</button>` : ""}
         </div>
       </div>
-      <div class="hex-box">${esc(formatHexDump(hx.hex, hx.baseAddr))}</div>`;
+      <div class="hex-box" id="hex-dump">${esc(formatHexDump(hx.hex, hx.baseAddr))}</div>`;
 
-    panel.querySelectorAll("tr.clickable").forEach(tr => {
+    panel.querySelectorAll("tr.clickable[data-sec-idx]").forEach(tr => {
       tr.onclick = () => {
         const s = r.pe.sections[Number(tr.dataset.secIdx)];
-        jumpHexToOffset(s.raw_offset, s.name);
+        jumpHexToOffset(s.raw_offset, s.name, true);
       };
     });
+    const tblBtn = el("disasm-mode-tbl"), cfgBtn = el("disasm-mode-cfg");
+    if (tblBtn) tblBtn.onclick = () => { state.disasmMode = "table"; renderTabPanel(); };
+    if (cfgBtn) cfgBtn.onclick = () => { state.disasmMode = "cfg"; renderTabPanel(); };
+    panel.querySelectorAll("g[data-cfg-rva]").forEach(g => {
+      g.onclick = () => jumpHexToRva(Number(g.dataset.cfgRva), true);
+    });
     el("show-ep-hex").onclick = () => {
-      if (LIVE_MODE) jumpHexToRva(r.pe.entry_point_rva);
-      else { resetHexToEntrypoint(); renderTabPanel(); }
+      if (LIVE_MODE && r.pe.entry_point_rva !== 0) jumpHexToRva(r.pe.entry_point_rva, true);
+      else { resetHexToEntrypoint(); if (!updateHexViewInPlace()) renderTabPanel(); }
     };
     const ovBtn = el("hex-ov-btn");
-    if (ovBtn && r.pe.overlay) ovBtn.onclick = () => jumpHexToOffset(r.pe.overlay.offset, "overlay");
+    if (ovBtn && r.pe.overlay) ovBtn.onclick = () => jumpHexToOffset(r.pe.overlay.offset, "overlay", true);
     if (LIVE_MODE) {
-      el("hex-hdr-btn").onclick = () => jumpHexToOffset(0, "headers");
-      el("hex-prev-btn").onclick = () => jumpHexToOffset(Math.max(0, (hx.offset || 0) - 512));
-      el("hex-next-btn").onclick = () => jumpHexToOffset(Math.min(Math.max(0, r.file_size - 16), (hx.offset || 0) + 512));
+      renderSearchHits(r);
+      const doSearch = async () => {
+        const mode = el("bin-search-mode").value;
+        const query = (el("bin-search-inp").value || "").trim();
+        state.binSearch.mode = mode;
+        state.binSearch.query = query;
+        if (!query) { state.binSearch.hits = null; state.binSearch.error = ""; renderSearchHits(r); return; }
+        try {
+          const resp = await fetch(`/api/search?sha=${encodeURIComponent(r.sha256)}&mode=${encodeURIComponent(mode)}&q=${encodeURIComponent(query)}`);
+          const d = await resp.json();
+          if (!resp.ok) {
+            state.binSearch.hits = null;
+            state.binSearch.error = d.error || `HTTP ${resp.status}`;
+            showToast(state.binSearch.error);
+          } else {
+            state.binSearch.error = "";
+            state.binSearch.hits = d.hits || [];
+            state.binSearch.truncated = Boolean(d.truncated);
+          }
+        } catch (err) {
+          state.binSearch.error = err.message;
+          showToast(`Search failed: ${err.message}`);
+        }
+        renderSearchHits(r);
+      };
+      el("bin-search-btn").onclick = doSearch;
+      el("bin-search-inp").onkeydown = e => { if (e.key === "Enter") doSearch(); };
+
+      el("hex-hdr-btn").onclick = () => jumpHexToOffset(0, "headers", true);
+      el("hex-prev-btn").onclick = () => jumpHexToOffset(Math.max(0, (state.selectedHex.offset || 0) - 512), undefined, true);
+      el("hex-next-btn").onclick = () => jumpHexToOffset(Math.min(Math.max(0, r.file_size - 16), (state.selectedHex.offset || 0) + 512), undefined, true);
+      const parseJumpNum = s => s.startsWith("0x") ? parseInt(s.slice(2), 16) : /^\d+$/.test(s) ? parseInt(s, 10) : parseInt(s, 16);
       const doJump = () => {
         const raw = (el("hex-jump-inp").value || "").trim().toLowerCase();
         if (!raw) return;
         if (raw.startsWith("rva:")) {
-          const v = parseInt(raw.slice(4), raw.slice(4).startsWith("0x") ? 16 : 10);
-          if (!Number.isNaN(v)) jumpHexToRva(v);
+          const v = parseJumpNum(raw.slice(4).trim());
+          if (!Number.isNaN(v)) jumpHexToRva(v, true);
+          else showToast("Invalid RVA value");
         } else {
-          const v = parseInt(raw, raw.startsWith("0x") ? 16 : 16);
-          if (!Number.isNaN(v)) jumpHexToOffset(v);
+          const v = parseJumpNum(raw);
+          if (!Number.isNaN(v)) jumpHexToOffset(v, undefined, true);
+          else showToast("Invalid offset value");
         }
       };
       el("hex-jump-btn").onclick = doJump;
@@ -1065,6 +1371,7 @@ function renderTabPanel() {
     const dirs = r.pe.data_directories || [];
     const lc = r.pe.load_config;
     const auth = r.pe.authenticode;
+    const clr = r.pe.clr;
     const crypto = r.crypto_constants || [];
     panel.innerHTML = `
       <div class="kv-grid">
@@ -1073,6 +1380,24 @@ function renderTabPanel() {
         <div class="kv"><span class="k">LoadConfig (GS / CFG Flags)</span><span class="v">${lc ? `cookie=${hex64(lc.security_cookie)} · guard=${hex(lc.guard_flags)}` : "absent"}</span></div>
         <div class="kv"><span class="k">Overlay / Authenticode</span><span class="v">${r.pe.overlay ? `${fmtBytes(r.pe.overlay.size)} (${r.pe.overlay.location})` : "no overlay"} · ${auth ? `${fmtBytes(auth.size)} rev=0x${auth.revision.toString(16)}` : "unsigned"}</span></div>
       </div>
+
+      ${r.pe.pdb_guid ? `<div class="mit-row"><span class="pill info">RSDS GUID: ${esc(r.pe.pdb_guid)}</span><span class="pill">PDB Age: ${r.pe.pdb_age ?? 0}</span></div>` : ""}
+
+      ${clr ? `
+        <h4 class="card-title" style="margin:12px 0 8px">.NET CLR Metadata ${clr.uncompressed_tables ? '<span class="pill warn">#- uncompressed tables</span>' : '<span class="pill purple">#~ compressed</span>'}</h4>
+        <div class="mit-row">
+          <span class="pill purple">CLR ${clr.major_runtime_version}.${clr.minor_runtime_version}</span>
+          ${clr.runtime_version ? `<span class="pill info">${esc(clr.runtime_version)}</span>` : ""}
+          ${clr.assembly_name ? `<span class="pill on">Assembly: ${esc(clr.assembly_name)}</span>` : ""}
+          <span class="pill">TypeDefs: ${clr.type_def_count}</span>
+          <span class="pill">MethodDefs: ${clr.method_def_count}</span>
+          ${clr.has_strong_name ? '<span class="pill on">StrongName</span>' : ""}
+          ${(clr.flag_names || []).map(f => `<span class="pill">${esc(f)}</span>`).join("")}
+        </div>
+        ${(clr.streams || []).length ? `<table><thead><tr><th>BSJB STREAM</th><th>REL OFFSET</th><th>SIZE</th></tr></thead><tbody>
+          ${clr.streams.map(s => `<tr><td class="mono" style="font-weight:500">${esc(s.name)}</td><td class="mono muted">${hex(s.offset)}</td><td class="mono">${fmtBytes(s.size)}</td></tr>`).join("")}
+        </tbody></table>` : ""}
+        ${(clr.assembly_refs || []).length ? `<div class="api-chip-list" style="margin-top:8px"><span class="muted" style="align-self:center">AssemblyRefs:</span>${clr.assembly_refs.map(a => `<span class="pill">${esc(a)}</span>`).join("")}</div>` : ""}` : ""}
 
       ${crypto.length ? `
         <h4 class="card-title" style="margin:12px 0 8px">Cryptographic Constants Detected (${crypto.length})</h4>

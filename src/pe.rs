@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::disasm::{disassemble_entry, DisasmInsn};
+use crate::clr::{parse_clr, ClrInfo};
+use crate::disasm::{build_entry_cfg, disassemble_arm64, disassemble_entry_with_iat, DisasmInsn, EntryCfg};
 use crate::entropy::{blake3_hex, encode_hex, md5_hex, peak_window_entropy, shannon_entropy};
 
 const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
@@ -65,6 +66,7 @@ pub struct PeInfo {
     pub entry_section: Option<String>,
     pub entry_bytes_hex: String,
     pub entry_disasm: Vec<DisasmInsn>,
+    pub entry_cfg: Option<EntryCfg>,
     pub image_base: u64,
     pub size_of_image: u32,
     pub headers_size: usize,
@@ -82,6 +84,9 @@ pub struct PeInfo {
     pub relocations: RelocationSummary,
     pub tls_callbacks: Vec<u64>,
     pub pdb_path: Option<String>,
+    pub pdb_guid: Option<String>,
+    pub pdb_age: Option<u32>,
+    pub clr: Option<ClrInfo>,
     pub authenticode_size: u32,
     pub authenticode: Option<AuthenticodeInfo>,
     pub resources: Option<ResourceSummary>,
@@ -406,33 +411,39 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         });
     }
 
-    let entry_section = sections
-        .iter()
-        .find(|s| {
-            let span = s.virtual_size.max(s.raw_size);
-            entry_point_rva >= s.virtual_address
-                && entry_point_rva < s.virtual_address.saturating_add(span)
-        })
-        .map(|s| s.name.clone());
+    let entry_section = if entry_point_rva == 0 {
+        None
+    } else {
+        sections
+            .iter()
+            .find(|s| {
+                let span = s.virtual_size.max(s.raw_size);
+                entry_point_rva >= s.virtual_address
+                    && entry_point_rva < s.virtual_address.saturating_add(span)
+            })
+            .map(|s| s.name.clone())
+    };
 
-    let entry_off = rva_to_offset(entry_point_rva, &sections, headers_size).filter(|&o| o < data.len());
+    let entry_off = if entry_point_rva == 0 {
+        None
+    } else {
+        rva_to_offset(entry_point_rva, &sections, headers_size).filter(|&o| o < data.len())
+    };
     let entry_bytes_hex = entry_off
         .map(|off| encode_hex(&data[off..data.len().min(off + 128)]))
         .unwrap_or_default();
 
-    let entry_disasm = if matches!(machine_raw, 0x8664 | 0x014c) {
-        entry_off
-            .map(|off| {
-                let slice = &data[off..data.len().min(off + 192)];
-                disassemble_entry(slice, entry_point_rva, image_base, machine_raw == 0x8664, 32)
-            })
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
     let rich_header = parse_rich_header(data, pe_offset);
-    let imports = parse_imports(data, &sections, headers_size, dirs.get(DIR_IMPORT).copied(), is_pe64);
+    let mut iat_map: BTreeMap<u64, String> = BTreeMap::new();
+    let imports = parse_imports(
+        data,
+        &sections,
+        headers_size,
+        dirs.get(DIR_IMPORT).copied(),
+        is_pe64,
+        image_base,
+        &mut iat_map,
+    );
     let delay_imports = parse_delay_imports(
         data,
         &sections,
@@ -440,7 +451,33 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         dirs.get(DIR_DELAY_IMPORT).copied(),
         is_pe64,
         image_base,
+        &mut iat_map,
     );
+
+    let entry_disasm = match machine_raw {
+        0x8664 | 0x014c => entry_off
+            .map(|off| {
+                let slice = &data[off..data.len().min(off + 512)];
+                disassemble_entry_with_iat(
+                    slice,
+                    entry_point_rva,
+                    image_base,
+                    machine_raw == 0x8664,
+                    64,
+                    &iat_map,
+                )
+            })
+            .unwrap_or_default(),
+        0xaa64 => entry_off
+            .map(|off| {
+                let slice = &data[off..data.len().min(off + 512)];
+                disassemble_arm64(slice, entry_point_rva, image_base, 64, &iat_map)
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let entry_cfg = build_entry_cfg(&entry_disasm);
+
     let total_imports = imports.iter().map(|d| d.functions.len()).sum();
     let total_delay_imports = delay_imports.iter().map(|d| d.functions.len()).sum();
     let imphash = compute_imphash(&imports);
@@ -459,9 +496,13 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
     let resources = parse_resources(data, &sections, headers_size, dirs.get(DIR_RESOURCE).copied());
     let authenticode = parse_authenticode(data, dirs.get(DIR_SECURITY).copied());
     let authenticode_size = dirs.get(DIR_SECURITY).map_or(0, |d| d.size);
-    let is_dotnet = dirs
-        .get(DIR_COM_DESCRIPTOR)
-        .is_some_and(|d| d.rva != 0 && d.size != 0);
+    let clr = dirs.get(DIR_COM_DESCRIPTOR).and_then(|d| {
+        parse_clr(data, d.rva, d.size, |rva| rva_to_offset(rva, &sections, headers_size))
+    });
+    let is_dotnet = clr.is_some()
+        || dirs
+            .get(DIR_COM_DESCRIPTOR)
+            .is_some_and(|d| d.rva != 0 && d.size != 0);
 
     let data_directories: Vec<DataDirectoryEntry> = dirs
         .iter()
@@ -535,6 +576,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         entry_section,
         entry_bytes_hex,
         entry_disasm,
+        entry_cfg,
         image_base,
         size_of_image,
         headers_size,
@@ -561,6 +603,9 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         relocations,
         tls_callbacks,
         pdb_path: debug_info.pdb_path,
+        pdb_guid: debug_info.pdb_guid,
+        pdb_age: debug_info.pdb_age,
+        clr,
         authenticode_size,
         authenticode,
         resources,
@@ -616,19 +661,22 @@ pub fn offset_to_rva(pe: &PeInfo, offset: usize) -> Option<u32> {
 
 fn compute_pe_checksum(data: &[u8], checksum_off: usize) -> u32 {
     let mut sum: u64 = 0;
+    let byte_at = |idx: usize| -> u8 {
+        if idx >= checksum_off && idx < checksum_off.saturating_add(4) {
+            0
+        } else {
+            data[idx]
+        }
+    };
     let mut i = 0usize;
     while i + 1 < data.len() {
-        if i == checksum_off || i == checksum_off + 2 {
-            i += 2;
-            continue;
-        }
-        let word = u64::from(u16::from_le_bytes([data[i], data[i + 1]]));
+        let word = u64::from(u16::from_le_bytes([byte_at(i), byte_at(i + 1)]));
         sum += word;
         sum = (sum & 0xffff) + (sum >> 16);
         i += 2;
     }
-    if i < data.len() && i != checksum_off && i != checksum_off + 2 {
-        sum += u64::from(data[i]);
+    if i < data.len() {
+        sum += u64::from(byte_at(i));
         sum = (sum & 0xffff) + (sum >> 16);
     }
     sum = (sum & 0xffff) + (sum >> 16);
@@ -737,18 +785,19 @@ fn rich_product_name(prod_id: u16) -> &'static str {
         0x00f1 => "Export1400",
         0x00f2 => "Linker1400",
         0x00f3 => "Cvtres1400",
-        0x00fd => "Masm1400",
-        0x00fe => "Cvtpgd1400",
-        0x00ff => "AliasObj1400",
-        0x0101 => "Linker1420",
-        0x0102 => "Utc1900_C",
-        0x0103 => "Utc1900_CPP",
-        0x0104 => "Utc1900_C_LTCG",
-        0x0105 => "Utc1900_CPP_LTCG",
-        0x0106 => "Utc1900_POGO_I_C",
-        0x0107 => "Utc1900_POGO_I_CPP",
-        0x0108 => "Utc1900_POGO_O_C",
-        0x0109 => "Utc1900_POGO_O_CPP",
+        0x00fd => "Implib1400",
+        0x00fe => "Cvtres1400",
+        0x00ff => "Masm1400",
+        0x0100 => "Cvtpgd1400",
+        0x0101 => "AliasObj1400",
+        0x0102 => "Linker1400",
+        0x0103 => "Export1400",
+        0x0104 => "Utc1900_C",
+        0x0105 => "Utc1900_CPP",
+        0x0106 => "Utc1900_C_LTCG",
+        0x0107 => "Utc1900_CPP_LTCG",
+        0x0108 => "Utc1900_POGO_I_C",
+        0x0109 => "Utc1900_POGO_I_CPP",
         0x010a => "Utc1920_C",
         0x010b => "Utc1920_CPP",
         0x010c => "Utc1920_C_LTCG",
@@ -765,6 +814,8 @@ fn parse_imports(
     headers_size: usize,
     dir: Option<DataDirectory>,
     is_pe64: bool,
+    image_base: u64,
+    iat_map: &mut BTreeMap<u64, String>,
 ) -> Vec<ImportDll> {
     let Some(dir) = dir else {
         return Vec::new();
@@ -778,6 +829,7 @@ fn parse_imports(
 
     let mut out = Vec::new();
     let max_dlls = 512;
+    let entry_size = if is_pe64 { 8u64 } else { 4u64 };
     while out.len() < max_dlls && desc_off + 20 <= data.len() {
         let ilt_rva = read_u32(data, desc_off).unwrap_or(0);
         let name_rva = read_u32(data, desc_off + 12).unwrap_or(0);
@@ -801,6 +853,14 @@ fn parse_imports(
             iat_rva
         };
         let functions = parse_thunk_list(data, sections, headers_size, thunk_rva, is_pe64, 0);
+        if iat_rva != 0 {
+            for (idx, func) in functions.iter().enumerate() {
+                let slot_va = image_base
+                    .wrapping_add(u64::from(iat_rva))
+                    .wrapping_add((idx as u64).wrapping_mul(entry_size));
+                iat_map.insert(slot_va, format!("{dll}!{func}"));
+            }
+        }
         out.push(ImportDll { dll, functions });
     }
 
@@ -814,6 +874,7 @@ fn parse_delay_imports(
     dir: Option<DataDirectory>,
     is_pe64: bool,
     image_base: u64,
+    iat_map: &mut BTreeMap<u64, String>,
 ) -> Vec<ImportDll> {
     let Some(dir) = dir else {
         return Vec::new();
@@ -826,9 +887,11 @@ fn parse_delay_imports(
     };
 
     let mut out = Vec::new();
+    let entry_size = if is_pe64 { 8u64 } else { 4u64 };
     while out.len() < 256 && off + 32 <= data.len() {
         let attrs = read_u32(data, off).unwrap_or(0);
         let name_raw = read_u32(data, off + 4).unwrap_or(0);
+        let iat_raw = read_u32(data, off + 12).unwrap_or(0);
         let int_raw = read_u32(data, off + 16).unwrap_or(0);
         if attrs == 0 && name_raw == 0 && int_raw == 0 {
             break;
@@ -852,6 +915,14 @@ fn parse_delay_imports(
             continue;
         }
         let functions = parse_thunk_list(data, sections, headers_size, int_rva, is_pe64, base_adjust);
+        if let Some(iat_rva) = to_rva(u64::from(iat_raw), base_adjust).filter(|&r| r != 0) {
+            for (idx, func) in functions.iter().enumerate() {
+                let slot_va = image_base
+                    .wrapping_add(u64::from(iat_rva))
+                    .wrapping_add((idx as u64).wrapping_mul(entry_size));
+                iat_map.entry(slot_va).or_insert_with(|| format!("{dll}!{func}"));
+            }
+        }
         out.push(ImportDll { dll, functions });
     }
     out
@@ -949,6 +1020,67 @@ fn parse_relocations(
     summary
 }
 
+fn resolve_mandiant_ordinal(stem: &str, ord: u16) -> Option<&'static str> {
+    match stem {
+        "ws2_32" | "wsock32" => match ord {
+            1 => Some("accept"),
+            2 => Some("bind"),
+            3 => Some("closesocket"),
+            4 => Some("connect"),
+            5 => Some("getpeername"),
+            6 => Some("getsockname"),
+            7 => Some("getsockopt"),
+            8 => Some("htonl"),
+            9 => Some("htons"),
+            10 => Some("inet_addr"),
+            11 => Some("inet_ntoa"),
+            12 => Some("ioctlsocket"),
+            13 => Some("listen"),
+            14 => Some("ntohl"),
+            15 => Some("ntohs"),
+            16 => Some("recv"),
+            17 => Some("recvfrom"),
+            18 => Some("select"),
+            19 => Some("send"),
+            20 => Some("sendto"),
+            21 => Some("setsockopt"),
+            22 => Some("shutdown"),
+            23 => Some("socket"),
+            51 => Some("gethostbyaddr"),
+            52 => Some("gethostbyname"),
+            53 => Some("getprotobyname"),
+            54 => Some("getprotobynumber"),
+            55 => Some("getservbyname"),
+            56 => Some("getservbyport"),
+            57 => Some("gethostname"),
+            111 => Some("wsagetlasterror"),
+            112 => Some("wsasetlasterror"),
+            115 => Some("wsastartup"),
+            116 => Some("wsacleanup"),
+            151 => Some("__wsafdisset"),
+            _ => None,
+        },
+        "oleaut32" => match ord {
+            2 => Some("sysallocstring"),
+            4 => Some("sysallocstringlen"),
+            6 => Some("sysfreestring"),
+            7 => Some("sysstringlen"),
+            8 => Some("variantinit"),
+            9 => Some("variantclear"),
+            10 => Some("variantcopy"),
+            12 => Some("variantchangetype"),
+            15 => Some("safearraycreate"),
+            16 => Some("safearraydestroy"),
+            150 => Some("sysallocstringbytelen"),
+            200 => Some("geterrorinfo"),
+            201 => Some("seterrorinfo"),
+            411 => Some("safearraycreatevector"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn compute_imphash(imports: &[ImportDll]) -> Option<String> {
     let mut parts = Vec::new();
     for dll_entry in imports {
@@ -959,7 +1091,13 @@ fn compute_imphash(imports: &[ImportDll]) -> Option<String> {
             .or_else(|| lower.strip_suffix(".sys"))
             .unwrap_or(&lower);
         for func in &dll_entry.functions {
-            parts.push(format!("{stem}.{}", func.to_ascii_lowercase()));
+            let fl = func.to_ascii_lowercase();
+            let resolved = fl
+                .strip_prefix("ord")
+                .and_then(|n| n.parse::<u16>().ok())
+                .and_then(|ord| resolve_mandiant_ordinal(stem, ord));
+            let sym = resolved.unwrap_or(fl.as_str());
+            parts.push(format!("{stem}.{sym}"));
         }
     }
     if parts.is_empty() {
@@ -997,12 +1135,12 @@ fn parse_exports(
     let ords_rva = read_u32(data, off + 36).unwrap_or(0);
 
     let module_name = rva_to_offset(name_rva, sections, headers_size).map(|o| read_cstr(data, o, 256));
-    let mut name_by_func_idx: BTreeMap<usize, String> = BTreeMap::new();
+    let mut names_by_func_idx: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut names = Vec::new();
 
     if let Some(names_off) = rva_to_offset(names_rva, sections, headers_size) {
         let ords_off = rva_to_offset(ords_rva, sections, headers_size);
-        let cap = num_names.min(2048);
+        let cap = num_names.min(16384);
         for i in 0..cap {
             let Some(fn_rva) = read_u32(data, names_off + i * 4) else {
                 break;
@@ -1012,7 +1150,7 @@ fn parse_exports(
                 if !s.is_empty() {
                     if let Some(oo) = ords_off {
                         if let Some(ord_idx) = read_u16(data, oo + i * 2) {
-                            name_by_func_idx.entry(usize::from(ord_idx)).or_insert_with(|| s.clone());
+                            names_by_func_idx.entry(usize::from(ord_idx)).or_default().push(s.clone());
                         }
                     }
                     names.push(s);
@@ -1025,7 +1163,7 @@ fn parse_exports(
     let mut entries = Vec::new();
     let mut forwarded_count = 0usize;
     if let Some(funcs_off) = rva_to_offset(funcs_rva, sections, headers_size) {
-        let cap = num_funcs.min(2048);
+        let cap = num_funcs.min(16384);
         for i in 0..cap {
             let Some(fn_rva) = read_u32(data, funcs_off + i * 4) else {
                 break;
@@ -1039,12 +1177,24 @@ fn parse_exports(
             } else {
                 None
             };
-            entries.push(ExportEntry {
-                ordinal: ordinal_base.saturating_add(i as u32),
-                rva: fn_rva,
-                name: name_by_func_idx.get(&i).cloned(),
-                forwarder,
-            });
+            let ordinal = ordinal_base.saturating_add(i as u32);
+            if let Some(alias_list) = names_by_func_idx.get(&i) {
+                for alias in alias_list {
+                    entries.push(ExportEntry {
+                        ordinal,
+                        rva: fn_rva,
+                        name: Some(alias.clone()),
+                        forwarder: forwarder.clone(),
+                    });
+                }
+            } else {
+                entries.push(ExportEntry {
+                    ordinal,
+                    rva: fn_rva,
+                    name: None,
+                    forwarder,
+                });
+            }
         }
     }
 
@@ -1110,8 +1260,23 @@ fn parse_tls_callbacks(
 #[derive(Default)]
 struct DebugDirParsed {
     pdb_path: Option<String>,
+    pdb_guid: Option<String>,
+    pdb_age: Option<u32>,
     is_repro: bool,
     cet_compat: bool,
+}
+
+fn format_guid(b: &[u8]) -> Option<String> {
+    if b.len() < 16 {
+        return None;
+    }
+    let d1 = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let d2 = u16::from_le_bytes([b[4], b[5]]);
+    let d3 = u16::from_le_bytes([b[6], b[7]]);
+    Some(format!(
+        "{d1:08x}-{d2:04x}-{d3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    ))
 }
 
 fn parse_debug_dir(
@@ -1145,6 +1310,8 @@ fn parse_debug_dir(
         if dbg_type == 2 && parsed.pdb_path.is_none() && size_of_data > 24 && ptr_raw + 24 < data.len() {
             let slice = &data[ptr_raw..data.len().min(ptr_raw.saturating_add(size_of_data))];
             if slice.len() > 24 && &slice[0..4] == b"RSDS" {
+                parsed.pdb_guid = format_guid(&slice[4..20]);
+                parsed.pdb_age = read_u32(slice, 20);
                 let path = read_cstr(slice, 24, 512);
                 if !path.is_empty() {
                     parsed.pdb_path = Some(path);
@@ -1452,25 +1619,45 @@ fn find_version_string(slice: &[u8], key: &str) -> Option<String> {
     needle.push(0);
     needle.push(0);
 
-    let pos = slice.windows(needle.len()).position(|w| w == needle)?;
-    let mut val_off = pos + needle.len();
-    val_off = (val_off + 3) & !3;
-    if val_off + 2 > slice.len() {
-        return None;
-    }
+    let mut search_from = 0usize;
+    while search_from + needle.len() <= slice.len() {
+        let rel = slice[search_from..].windows(needle.len()).position(|w| w == needle)?;
+        let pos = search_from + rel;
+        search_from = pos + 2;
 
-    let mut units = Vec::new();
-    let mut cur = val_off;
-    while cur + 1 < slice.len() && units.len() < 256 {
-        let u = u16::from_le_bytes([slice[cur], slice[cur + 1]]);
-        if u == 0 {
-            break;
+        if pos < 6 {
+            continue;
         }
-        units.push(u);
-        cur += 2;
+        let w_length = usize::from(read_u16(slice, pos - 6).unwrap_or(0));
+        let w_val_len = usize::from(read_u16(slice, pos - 4).unwrap_or(0));
+        let w_type = read_u16(slice, pos - 2).unwrap_or(0);
+        if w_type != 1 || w_val_len == 0 || w_length < 6 + needle.len() {
+            continue;
+        }
+        let struct_end = (pos - 6).saturating_add(w_length).min(slice.len());
+        let mut val_off = pos + needle.len();
+        val_off = (val_off + 3) & !3;
+        if val_off + 2 > struct_end {
+            continue;
+        }
+
+        let max_units = w_val_len.min(256);
+        let mut units = Vec::new();
+        let mut cur = val_off;
+        while cur + 1 < struct_end && units.len() < max_units {
+            let u = u16::from_le_bytes([slice[cur], slice[cur + 1]]);
+            if u == 0 {
+                break;
+            }
+            units.push(u);
+            cur += 2;
+        }
+        let decoded = String::from_utf16_lossy(&units).trim().to_string();
+        if !decoded.is_empty() {
+            return Some(decoded);
+        }
     }
-    let decoded = String::from_utf16_lossy(&units).trim().to_string();
-    if decoded.is_empty() { None } else { Some(decoded) }
+    None
 }
 
 fn decode_manifest_xml(slice: &[u8]) -> Option<String> {

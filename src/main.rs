@@ -7,7 +7,7 @@ use std::process;
 use pe_lens::diff::diff_reports;
 use pe_lens::html_ui::render_html;
 use pe_lens::report::{format_diff_text, format_text_extended};
-use pe_lens::server::serve_ui_with_bytes;
+use pe_lens::server::{serve_ui_multi, serve_ui_with_bytes};
 use pe_lens::{analyze_file, analyze_file_with_bytes, AnalyzeOptions};
 
 fn main() {
@@ -35,6 +35,11 @@ fn main() {
 
     if args[0] == "diff" {
         run_diff_command(&args[1..]);
+        return;
+    }
+
+    if args[0] == "batch" {
+        run_batch_command(&args[1..]);
         return;
     }
 
@@ -168,7 +173,7 @@ fn main() {
 }
 
 fn run_ui_command(args: &[String]) {
-    let mut target: Option<String> = None;
+    let mut targets: Vec<String> = Vec::new();
     let mut port: u16 = 0;
     let mut no_open = false;
     let mut browser_tab = false;
@@ -185,28 +190,139 @@ fn run_ui_command(args: &[String]) {
                 eprintln!("error: unknown flag '{flag}'");
                 process::exit(2);
             }
-            path => target = Some(path.to_string()),
+            path => targets.push(path.to_string()),
         }
         i += 1;
     }
 
-    let initial = target.map(|path| {
-        let opts = AnalyzeOptions {
-            min_string_len: 5,
-            include_string_sample: true,
-        };
+    let opts = AnalyzeOptions {
+        min_string_len: 5,
+        include_string_sample: true,
+    };
+    let mut initial = Vec::with_capacity(targets.len());
+    for path in targets {
         match analyze_file_with_bytes(&path, &opts) {
-            Ok(r) => r,
+            Ok(r) => initial.push(r),
             Err(err) => {
-                eprintln!("error: {err}");
+                eprintln!("error ({path}): {err}");
                 process::exit(1);
             }
         }
-    });
+    }
 
-    if let Err(err) = serve_ui_with_bytes(initial, port, !no_open, !browser_tab) {
+    if let Err(err) = serve_ui_multi(initial, port, !no_open, !browser_tab) {
         eprintln!("error: failed to launch GUI server: {err}");
         process::exit(1);
+    }
+}
+
+fn collect_pe_files(path: &std::path::Path, recursive: bool, out: &mut Vec<std::path::PathBuf>) {
+    if path.is_file() {
+        out.push(path.to_path_buf());
+        return;
+    }
+    let Ok(rd) = fs::read_dir(path) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() && recursive {
+            collect_pe_files(&p, true, out);
+        } else if p.is_file() {
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(ext.as_str(), "exe" | "dll" | "sys" | "ocx" | "scr" | "efi") {
+                out.push(p);
+            }
+        }
+    }
+}
+
+fn run_batch_command(args: &[String]) {
+    let mut json = false;
+    let mut recursive = false;
+    let mut inputs = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--recursive" | "-r" => recursive = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("error: unknown flag '{flag}'");
+                process::exit(2);
+            }
+            p => inputs.push(std::path::PathBuf::from(p)),
+        }
+    }
+    if inputs.is_empty() {
+        eprintln!("usage: pe-lens batch <file_or_dir>... [--recursive] [--json]");
+        process::exit(2);
+    }
+
+    let mut files = Vec::new();
+    for inp in &inputs {
+        collect_pe_files(inp, recursive, &mut files);
+    }
+    files.sort();
+    files.dedup();
+
+    let opts = AnalyzeOptions::default();
+    let mut rows = Vec::new();
+    for f in &files {
+        if let Ok(rep) = analyze_file(f, &opts) {
+            rows.push(rep);
+        }
+    }
+    rows.sort_by(|a, b| {
+        b.triage
+            .score
+            .cmp(&a.triage.score)
+            .then_with(|| a.target.cmp(&b.target))
+    });
+
+    if json {
+        let summary: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                    "target": r.target,
+                    "score": r.triage.score,
+                    "verdict": r.triage.verdict,
+                    "arch": r.pe.machine,
+                    "file_size": r.file_size,
+                    "sha256": r.sha256,
+                    "imphash": r.pe.imphash,
+                    "signatures": r.triage.signatures.iter().map(|s| &s.name).collect::<Vec<_>>(),
+                    "findings": r.triage.findings.len(),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
+    } else {
+        println!(
+            "{:<5} {:<21} {:<7} {:<10} {:<18} TARGET",
+            "SCORE", "VERDICT", "ARCH", "SIZE", "IMPHASH"
+        );
+        for r in &rows {
+            let imp = r
+                .pe
+                .imphash
+                .as_deref()
+                .map(|s| &s[..s.len().min(16)])
+                .unwrap_or("-");
+            println!(
+                "{:<5} {:<21} {:<7} {:<10} {:<18} {}",
+                r.triage.score,
+                r.triage.verdict,
+                r.pe.machine,
+                r.file_size,
+                imp,
+                r.target
+            );
+        }
+        println!("\nScanned {} PE file(s).", rows.len());
     }
 }
 
@@ -266,8 +382,9 @@ fn print_usage() {
          USAGE:\n    \
          pe-lens                           Launch visual GUI workstation (default on double-click)\n    \
          pe-lens <file> [OPTIONS]\n    \
-         pe-lens ui [file] [--port <n>] [--browser] [--no-open]\n    \
-         pe-lens diff <baseline> <candidate> [--json]\n\n\
+         pe-lens ui [file...] [--port <n>] [--browser] [--no-open]\n    \
+         pe-lens diff <baseline> <candidate> [--json]\n    \
+         pe-lens batch <file_or_dir>... [--recursive] [--json]\n\n\
          OPTIONS:\n    \
          --ui              Open interactive visual workstation GUI\n    \
          --browser         Open GUI in a regular browser tab instead of standalone app window\n    \

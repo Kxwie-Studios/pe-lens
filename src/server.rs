@@ -1,23 +1,30 @@
+use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::entropy::encode_hex;
-use crate::html_ui::render_html;
+use crate::html_ui::render_html_session;
 use crate::pe::{offset_to_rva, rva_to_offset_pe, section_for_offset};
 use crate::{analyze_bytes, AnalysisReport, AnalyzeOptions};
 
 const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
+const MAX_REPORTS: usize = 32;
 const MAX_RAW_FILES: usize = 4;
 const MAX_RAW_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+const MAX_HEADER_LINES: usize = 64;
+const MAX_HEADER_LINE_BYTES: usize = 8192;
 
 #[derive(Default)]
 pub struct SessionState {
     reports: HashMap<String, AnalysisReport>,
+    report_order: VecDeque<String>,
     raw_bytes: HashMap<String, Arc<Vec<u8>>>,
     raw_order: VecDeque<String>,
     raw_total: usize,
@@ -26,7 +33,18 @@ pub struct SessionState {
 impl SessionState {
     pub fn insert(&mut self, report: AnalysisReport, raw: Option<Vec<u8>>) {
         let sha = report.sha256.clone();
+        if self.reports.contains_key(&sha) {
+            self.report_order.retain(|k| k != &sha);
+        } else {
+            while self.report_order.len() >= MAX_REPORTS {
+                if let Some(evict) = self.report_order.pop_front() {
+                    self.reports.remove(&evict);
+                }
+            }
+        }
         self.reports.insert(sha.clone(), report);
+        self.report_order.push_back(sha.clone());
+
         if let Some(bytes) = raw {
             if let Some(old) = self.raw_bytes.remove(&sha) {
                 self.raw_total = self.raw_total.saturating_sub(old.len());
@@ -53,6 +71,20 @@ impl SessionState {
 
 pub type SessionStore = Arc<Mutex<SessionState>>;
 
+fn generate_csrf_token() -> String {
+    let mut h1 = RandomState::new().build_hasher();
+    let mut h2 = RandomState::new().build_hasher();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    h1.write_u128(nanos);
+    h1.write_u32(std::process::id());
+    h2.write_u128(nanos.rotate_left(37));
+    h2.write_u32(std::process::id().wrapping_mul(0x9e37_79b9));
+    format!("{:016x}{:016x}", h1.finish(), h2.finish())
+}
+
 pub fn serve_ui(
     initial: Option<AnalysisReport>,
     port: u16,
@@ -68,14 +100,28 @@ pub fn serve_ui_with_bytes(
     open_browser: bool,
     app_window: bool,
 ) -> std::io::Result<()> {
+    let list = match initial {
+        Some(pair) => vec![pair],
+        None => Vec::new(),
+    };
+    serve_ui_multi(list, port, open_browser, app_window)
+}
+
+pub fn serve_ui_multi(
+    initial: Vec<(AnalysisReport, Vec<u8>)>,
+    port: u16,
+    open_browser: bool,
+    app_window: bool,
+) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let addr = listener.local_addr()?;
     let url = format!("http://127.0.0.1:{}", addr.port());
-    let initial_report = initial.as_ref().map(|(r, _)| r);
-    let html = Arc::new(render_html(initial_report, true));
+    let csrf = Arc::new(generate_csrf_token());
+    let initial_reports: Vec<AnalysisReport> = initial.iter().map(|(r, _)| r.clone()).collect();
+    let html = Arc::new(render_html_session(&initial_reports, true, &csrf));
     let store: SessionStore = Arc::new(Mutex::new(SessionState::default()));
-    if let Some((rep, raw)) = initial {
-        if let Ok(mut guard) = store.lock() {
+    if let Ok(mut guard) = store.lock() {
+        for (rep, raw) in initial {
             let opt_raw = if raw.is_empty() { None } else { Some(raw) };
             guard.insert(rep, opt_raw);
         }
@@ -99,8 +145,15 @@ pub fn serve_ui_with_bytes(
         let page = Arc::clone(&html);
         let flag = Arc::clone(&shutdown);
         let cache = Arc::clone(&store);
+        let tok = Arc::clone(&csrf);
         thread::spawn(move || {
-            let _ = handle_connection_internal(stream, &page, Some(cache), Some((flag, addr)));
+            let _ = handle_connection_internal(
+                stream,
+                &page,
+                Some(cache),
+                Some((flag, addr)),
+                Some(tok.as_str()),
+            );
         });
     }
 
@@ -108,7 +161,7 @@ pub fn serve_ui_with_bytes(
 }
 
 pub fn handle_connection(stream: TcpStream, index_html: &str) -> std::io::Result<()> {
-    handle_connection_internal(stream, index_html, None, None)
+    handle_connection_internal(stream, index_html, None, None, None)
 }
 
 pub fn handle_connection_with_store(
@@ -116,7 +169,53 @@ pub fn handle_connection_with_store(
     index_html: &str,
     store: SessionStore,
 ) -> std::io::Result<()> {
-    handle_connection_internal(stream, index_html, Some(store), None)
+    handle_connection_internal(stream, index_html, Some(store), None, None)
+}
+
+pub fn handle_connection_with_csrf(
+    stream: TcpStream,
+    index_html: &str,
+    store: SessionStore,
+    csrf_token: &str,
+) -> std::io::Result<()> {
+    handle_connection_internal(stream, index_html, Some(store), None, Some(csrf_token))
+}
+
+fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> std::io::Result<Option<String>> {
+    let mut buf = Vec::with_capacity(128);
+    let mut total = 0usize;
+    loop {
+        let avail = reader.fill_buf()?;
+        if avail.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if total + take > max_bytes {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "header line too long",
+                ));
+            }
+            buf.extend_from_slice(&avail[..take]);
+            reader.consume(take);
+            break;
+        }
+        let len = avail.len();
+        if total + len > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "header line too long",
+            ));
+        }
+        buf.extend_from_slice(avail);
+        total += len;
+        reader.consume(len);
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
 }
 
 fn handle_connection_internal(
@@ -124,23 +223,28 @@ fn handle_connection_internal(
     index_html: &str,
     store: Option<SessionStore>,
     shutdown: Option<(Arc<AtomicBool>, SocketAddr)>,
+    csrf_token: Option<&str>,
 ) -> std::io::Result<()> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+
     let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
+    let Some(request_line) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES)? else {
         return Ok(());
-    }
+    };
 
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
 
     let mut content_length = 0usize;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
+    let mut provided_csrf: Option<String> = None;
+    let mut header_count = 0usize;
+    while header_count < MAX_HEADER_LINES {
+        let Some(line) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES)? else {
             break;
-        }
+        };
+        header_count += 1;
         let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
@@ -148,6 +252,8 @@ fn handle_connection_internal(
         if let Some((k, v)) = trimmed.split_once(':') {
             if k.eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("x-pe-lens-token") {
+                provided_csrf = Some(v.trim().to_string());
             }
         }
     }
@@ -166,6 +272,10 @@ fn handle_connection_internal(
         return handle_hex_request(&mut stream, target, store.as_ref());
     }
 
+    if method == "GET" && target.starts_with("/api/search") {
+        return handle_search_request(&mut stream, target, store.as_ref());
+    }
+
     if method == "GET" && target.starts_with("/api/export-html") {
         let sha = extract_query_param(target, "sha").unwrap_or_default();
         let report = store
@@ -173,7 +283,7 @@ fn handle_connection_internal(
             .and_then(|s| s.lock().ok())
             .and_then(|g| g.reports.get(&sha).cloned());
         if let Some(rep) = report {
-            let exported = render_html(Some(&rep), false);
+            let exported = render_html_session(&[rep], false, "");
             write_response(&mut stream, "200 OK", "text/html; charset=utf-8", exported.as_bytes())?;
         } else {
             write_response(
@@ -184,6 +294,20 @@ fn handle_connection_internal(
             )?;
         }
         return Ok(());
+    }
+
+    if method == "POST" {
+        if let Some(expected) = csrf_token {
+            if provided_csrf.as_deref() != Some(expected) {
+                write_response(
+                    &mut stream,
+                    "403 Forbidden",
+                    "application/json",
+                    br#"{"error":"missing or invalid session token"}"#,
+                )?;
+                return Ok(());
+            }
+        }
     }
 
     if method == "POST" && target == "/api/shutdown" {
@@ -237,6 +361,163 @@ fn handle_connection_internal(
         "application/json",
         br#"{"error":"not found"}"#,
     )
+}
+
+fn handle_search_request(
+    stream: &mut TcpStream,
+    target: &str,
+    store: Option<&SessionStore>,
+) -> std::io::Result<()> {
+    let sha = extract_query_param(target, "sha").unwrap_or_default();
+    let query = extract_query_param(target, "q").unwrap_or_default();
+    let mode = extract_query_param(target, "mode").unwrap_or_else(|| "hex".to_string());
+
+    let pair = store.and_then(|s| s.lock().ok()).and_then(|g| {
+        let rep = g.reports.get(&sha)?.clone();
+        let raw = g.raw_bytes.get(&sha).cloned()?;
+        Some((rep, raw))
+    });
+    let Some((rep, raw)) = pair else {
+        return write_response(
+            stream,
+            "404 Not Found",
+            "application/json",
+            br#"{"error":"raw binary bytes not cached for this sample"}"#,
+        );
+    };
+
+    let pattern: Vec<Option<u8>> = match mode.as_str() {
+        "hex" => match parse_hex_pattern(&query) {
+            Some(p) if !p.is_empty() && p.len() <= 256 => p,
+            _ => {
+                return write_response(
+                    stream,
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"invalid hex pattern (use e.g. '4d 5a ?? 00')"}"#,
+                );
+            }
+        },
+        "ascii" => {
+            if query.is_empty() || query.len() > 256 {
+                return write_response(
+                    stream,
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"query must be 1..=256 characters"}"#,
+                );
+            }
+            query.bytes().map(Some).collect()
+        }
+        "utf16" => {
+            if query.is_empty() || query.len() > 128 {
+                return write_response(
+                    stream,
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"query must be 1..=128 characters"}"#,
+                );
+            }
+            let mut pat = Vec::with_capacity(query.len() * 2);
+            for u in query.encode_utf16() {
+                let [lo, hi] = u.to_le_bytes();
+                pat.push(Some(lo));
+                pat.push(Some(hi));
+            }
+            pat
+        }
+        _ => {
+            return write_response(
+                stream,
+                "400 Bad Request",
+                "application/json",
+                br#"{"error":"mode must be hex, ascii, or utf16"}"#,
+            );
+        }
+    };
+
+    let ascii_ci = mode == "ascii";
+    let mut hits = Vec::new();
+    let mut truncated = false;
+    let plen = pattern.len();
+    if raw.len() >= plen {
+        let mut i = 0usize;
+        let limit = raw.len() - plen;
+        while i <= limit {
+            let matched = pattern.iter().enumerate().all(|(k, want)| match want {
+                None => true,
+                Some(b) => {
+                    if ascii_ci {
+                        raw[i + k].eq_ignore_ascii_case(b)
+                    } else {
+                        raw[i + k] == *b
+                    }
+                }
+            });
+            if matched {
+                if hits.len() >= 100 {
+                    truncated = true;
+                    break;
+                }
+                let prev_end = (i + plen.max(16)).min(raw.len());
+                hits.push(serde_json::json!({
+                    "offset": i,
+                    "rva": offset_to_rva(&rep.pe, i),
+                    "section": section_for_offset(&rep.pe, i),
+                    "preview_hex": encode_hex(&raw[i..prev_end]),
+                }));
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    let resp = serde_json::json!({
+        "query": query,
+        "mode": mode,
+        "total_hits": hits.len(),
+        "truncated": truncated,
+        "hits": hits,
+    })
+    .to_string();
+    write_response(stream, "200 OK", "application/json", resp.as_bytes())
+}
+
+fn parse_hex_pattern(raw: &str) -> Option<Vec<Option<u8>>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    if trimmed.contains(' ') || trimmed.contains('\t') {
+        for tok in trimmed.split_whitespace() {
+            if tok == "??" || tok == "?" {
+                out.push(None);
+            } else if tok.len() == 2 {
+                out.push(Some(u8::from_str_radix(tok, 16).ok()?));
+            } else {
+                return None;
+            }
+        }
+    } else {
+        let clean = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")).unwrap_or(trimmed);
+        if clean.len() % 2 != 0 {
+            return None;
+        }
+        let bytes = clean.as_bytes();
+        let mut i = 0;
+        while i + 1 < bytes.len() {
+            let pair = std::str::from_utf8(&bytes[i..i + 2]).ok()?;
+            if pair == "??" {
+                out.push(None);
+            } else {
+                out.push(Some(u8::from_str_radix(pair, 16).ok()?));
+            }
+            i += 2;
+        }
+    }
+    Some(out)
 }
 
 fn handle_hex_request(

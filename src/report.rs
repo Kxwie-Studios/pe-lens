@@ -61,7 +61,22 @@ pub fn format_text_extended(
         yes_no(pe.mitigations.gs_cookie),
     );
     if let Some(pdb) = &pe.pdb_path {
-        let _ = writeln!(out, "pdb={pdb}");
+        let extra = match (&pe.pdb_guid, pe.pdb_age) {
+            (Some(g), Some(a)) => format!(" (guid={g} age={a})"),
+            _ => String::new(),
+        };
+        let _ = writeln!(out, "pdb={pdb}{extra}");
+    }
+    if let Some(clr) = &pe.clr {
+        let _ = writeln!(
+            out,
+            "clr=runtime:{}  asm:{}  typedefs:{}  methods:{}  streams:{}",
+            clr.runtime_version.as_deref().unwrap_or("unknown"),
+            clr.assembly_name.as_deref().unwrap_or("-"),
+            clr.type_def_count,
+            clr.method_def_count,
+            clr.streams.len()
+        );
     }
     if let Some(rich) = &pe.rich_header {
         let _ = writeln!(

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use crate::crypto::CryptoFinding;
 use crate::pe::PeInfo;
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +67,14 @@ const STANDARD_SECTIONS: &[&str] = &[
 ];
 
 pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
+    evaluate_triage_with_crypto(pe, raw, &[])
+}
+
+pub fn evaluate_triage_with_crypto(
+    pe: &PeInfo,
+    raw: &[u8],
+    crypto_constants: &[CryptoFinding],
+) -> TriageReport {
     let mut score: u16 = 0;
     let mut findings = Vec::new();
     let mut capabilities: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -372,6 +381,66 @@ pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
             detail: format!(
                 "Imports cross-process memory/thread manipulation APIs ({})",
                 capabilities["process_injection"].len()
+            ),
+        });
+    }
+
+    if capabilities.contains_key("privilege_creds") {
+        score += 10;
+        findings.push(Finding {
+            severity: "high".into(),
+            id: "privilege-cred-apis".into(),
+            detail: format!(
+                "Imports token privilege or credential-access APIs ({})",
+                capabilities["privilege_creds"].len()
+            ),
+        });
+    }
+
+    if capabilities.contains_key("evasion_hooks") {
+        score += 10;
+        findings.push(Finding {
+            severity: "high".into(),
+            id: "evasion-hook-apis".into(),
+            detail: format!(
+                "Imports ETW/AMSI/hooking evasion APIs ({})",
+                capabilities["evasion_hooks"].len()
+            ),
+        });
+    }
+
+    if let Some(clr) = &pe.clr {
+        if clr.uncompressed_tables {
+            score += 12;
+            findings.push(Finding {
+                severity: "medium".into(),
+                id: "dotnet-uncompressed-metadata".into(),
+                detail: "CLR uses uncompressed '#-' metadata stream (common in .NET obfuscators)"
+                    .into(),
+            });
+        }
+    }
+
+    if !crypto_constants.is_empty() {
+        let paired_with_packing = pe
+            .sections
+            .iter()
+            .any(|s| (s.name != ".rsrc" && s.entropy >= 6.8) || s.is_rwx);
+        if paired_with_packing {
+            score += 6;
+        }
+        let mut algos: BTreeSet<&str> = BTreeSet::new();
+        for c in crypto_constants {
+            algos.insert(c.algorithm.as_str());
+        }
+        let list: Vec<&str> = algos.into_iter().collect();
+        findings.push(Finding {
+            severity: if paired_with_packing { "low" } else { "info" }.into(),
+            id: "crypto-constants".into(),
+            detail: format!(
+                "Embedded cryptographic tables/IVs detected ({}): {}",
+                crypto_constants.len(),
+                list.join(", ")
             ),
         });
     }

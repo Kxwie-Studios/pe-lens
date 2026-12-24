@@ -1,14 +1,16 @@
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use pe_lens::diff::diff_reports;
-use pe_lens::disasm::disassemble_entry;
+use pe_lens::disasm::{build_entry_cfg, disassemble_arm64, disassemble_entry, disassemble_entry_with_iat};
 use pe_lens::entropy::{byte_histogram, md5_hex};
-use pe_lens::html_ui::render_html;
+use pe_lens::html_ui::{render_html, render_html_session};
 use pe_lens::report::format_text_extended;
-use pe_lens::server::{handle_connection_with_store, SessionState};
+use pe_lens::server::{handle_connection_with_csrf, handle_connection_with_store, SessionState};
+use pe_lens::strings::extract_strings;
 use pe_lens::{analyze_bytes, AnalyzeOptions};
 
 struct PeFixture {
@@ -162,7 +164,7 @@ fn parses_clean_pe_rich_header_imphash_and_api_graph() {
     );
 
     let rich = report.pe.rich_header.as_ref().expect("rich header");
-    assert_eq!(rich.entries[0].tool_name, "Utc1900_C_LTCG");
+    assert_eq!(rich.entries[0].tool_name, "Utc1900_C");
     assert_eq!(report.triage.api_graph.links.len(), 2);
     assert!(report.triage.signatures.iter().any(|s| s.name == "MSVC"));
     assert!(report.pe.data_directories.iter().any(|d| d.name == "Import"));
@@ -170,7 +172,7 @@ fn parses_clean_pe_rich_header_imphash_and_api_graph() {
     let html = render_html(Some(&report), false);
     assert!(html.contains("pe-lens"));
     assert!(html.contains("KERNEL32.dll"));
-    assert!(html.contains("Utc1900_C_LTCG"));
+    assert!(html.contains("Utc1900_C"));
     assert!(html.contains(env!("CARGO_PKG_VERSION")));
 
     let text = format_text_extended(&report, true, true, true, true);
@@ -377,7 +379,255 @@ fn analyzes_real_windows_system_binary() {
         assert!(report.pe.imphash.is_some());
         assert!(!report.entropy_profile.is_empty());
         assert!(!report.pe.entry_disasm.is_empty());
+        assert!(report.pe.entry_cfg.is_some());
         assert!(report.pe.checksum_valid || report.pe.checksum_stored == 0);
         assert!(report.pe.resources.is_some());
     }
+}
+
+#[test]
+fn disassembles_iat_symbols_x86_fixes_and_arm64_cfg() {
+    let mut iat = BTreeMap::new();
+    iat.insert(0x0000_0001_4000_2040u64, "KERNEL32.dll!IsDebuggerPresent".to_string());
+
+    let x64_code: &[u8] = &[
+        0x41, 0x90,
+        0x0f, 0x57, 0xc0,
+        0x66, 0x68, 0x34, 0x12,
+        0x69, 0xc0, 0x02, 0x00, 0x00, 0x00,
+        0xd1, 0xe0,
+        0xff, 0x15, 0x29, 0x10, 0x00, 0x00,
+        0x85, 0xc0,
+        0x74, 0x02,
+        0xeb, 0x01,
+        0x90,
+        0xc3,
+    ];
+    let insns = disassemble_entry_with_iat(x64_code, 0x1000, 0x0000_0001_4000_0000, true, 32, &iat);
+    assert_eq!(insns[0].mnemonic, "xchg");
+    assert!(insns[0].operands.contains("r8d"));
+    assert_eq!(insns[1].mnemonic, "xorps");
+    assert_eq!(insns[2].mnemonic, "push");
+    assert_eq!(insns[3].mnemonic, "imul");
+    assert_eq!(insns[4].mnemonic, "shl");
+    assert!(insns.iter().any(|i| i.note.as_deref() == Some("IAT -> KERNEL32.dll!IsDebuggerPresent")));
+
+    let cfg = build_entry_cfg(&insns).expect("x64 cfg");
+    assert!(cfg.blocks.len() >= 2);
+    assert!(!cfg.edges.is_empty());
+
+    let x86_code: &[u8] = &[0x40, 0x48, 0x64, 0xa1, 0x30, 0x00, 0x00, 0x00, 0xc3];
+    let dis32 = disassemble_entry(x86_code, 0x1000, 0x0040_0000, false, 16);
+    assert_eq!(dis32[0].mnemonic, "inc");
+    assert_eq!(dis32[1].mnemonic, "dec");
+    assert_eq!(dis32[2].mnemonic, "mov");
+    assert_eq!(dis32[2].note.as_deref(), Some("PEB access"));
+
+    let mut a64_bytes = Vec::new();
+    let adrp_x16_pg1: u32 = 0x9000_0000 | (1 << 29) | 16;
+    let ldr_x16_40: u32 = 0xf940_0000 | ((0x40 / 8) << 10) | (16 << 5) | 16;
+    let blr_x16: u32 = 0xd63f_0000 | (16 << 5);
+    let cbz_x0_8: u32 = 0xb400_0040;
+    let nop: u32 = 0xd503_201f;
+    let ret: u32 = 0xd65f_03c0;
+    for w in [adrp_x16_pg1, ldr_x16_40, blr_x16, cbz_x0_8, nop, ret] {
+        a64_bytes.extend_from_slice(&w.to_le_bytes());
+    }
+    let a64 = disassemble_arm64(&a64_bytes, 0x1000, 0x0000_0001_4000_0000, 16, &iat);
+    assert_eq!(a64[0].mnemonic, "adrp");
+    assert_eq!(a64[1].mnemonic, "ldr");
+    assert_eq!(a64[1].note.as_deref(), Some("IAT -> KERNEL32.dll!IsDebuggerPresent"));
+    assert_eq!(a64[2].mnemonic, "blr");
+    assert_eq!(a64[3].mnemonic, "cbz");
+    assert_eq!(a64[5].mnemonic, "ret");
+    let a64_cfg = build_entry_cfg(&a64).expect("arm64 cfg");
+    assert!(a64_cfg.blocks.len() >= 2);
+}
+
+#[test]
+fn parses_clr_bsjb_metadata_and_flags_uncompressed_tables() {
+    let mut payload = vec![0u8; 0x400];
+    let cor_rva: u32 = 0x1040;
+    let meta_rva: u32 = 0x1100;
+    payload[0x40..0x44].copy_from_slice(&72u32.to_le_bytes());
+    payload[0x44..0x46].copy_from_slice(&2u16.to_le_bytes());
+    payload[0x46..0x48].copy_from_slice(&5u16.to_le_bytes());
+    payload[0x48..0x4c].copy_from_slice(&meta_rva.to_le_bytes());
+    payload[0x4c..0x50].copy_from_slice(&0x200u32.to_le_bytes());
+    payload[0x50..0x54].copy_from_slice(&0x0009u32.to_le_bytes());
+
+    let m = 0x100usize;
+    payload[m..m + 4].copy_from_slice(b"BSJB");
+    let ver = b"v4.0.30319\0\0";
+    payload[m + 12..m + 16].copy_from_slice(&(ver.len() as u32).to_le_bytes());
+    payload[m + 16..m + 16 + ver.len()].copy_from_slice(ver);
+    let sh = m + 16 + ver.len();
+    payload[sh + 2..sh + 4].copy_from_slice(&2u16.to_le_bytes());
+
+    let s1 = sh + 4;
+    payload[s1..s1 + 4].copy_from_slice(&0x80u32.to_le_bytes());
+    payload[s1 + 4..s1 + 8].copy_from_slice(&0x80u32.to_le_bytes());
+    payload[s1 + 8..s1 + 12].copy_from_slice(b"#-\0\0");
+
+    let s2 = s1 + 12;
+    payload[s2..s2 + 4].copy_from_slice(&0x100u32.to_le_bytes());
+    payload[s2 + 4..s2 + 8].copy_from_slice(&0x40u32.to_le_bytes());
+    payload[s2 + 8..s2 + 20].copy_from_slice(b"#Strings\0\0\0\0");
+
+    let t = m + 0x80;
+    let valid_mask: u64 = (1u64 << 0x20) | (1u64 << 0x23);
+    payload[t + 8..t + 16].copy_from_slice(&valid_mask.to_le_bytes());
+    payload[t + 24..t + 28].copy_from_slice(&1u32.to_le_bytes());
+    payload[t + 28..t + 32].copy_from_slice(&1u32.to_le_bytes());
+    let asm_row = t + 32;
+    payload[asm_row + 18..asm_row + 20].copy_from_slice(&1u16.to_le_bytes());
+    let asm_ref_row = asm_row + 22;
+    payload[asm_ref_row + 14..asm_ref_row + 16].copy_from_slice(&9u16.to_le_bytes());
+
+    let sh_off = m + 0x100;
+    payload[sh_off + 1..sh_off + 9].copy_from_slice(b"DemoApp\0");
+    payload[sh_off + 9..sh_off + 18].copy_from_slice(b"mscorlib\0");
+
+    let mut raw = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: payload,
+        with_rich: false,
+        with_tls: false,
+        with_imports: false,
+        overlay: Vec::new(),
+    });
+    let dd_clr = 0x100 + 4 + 20 + 112 + 14 * 8;
+    raw[dd_clr..dd_clr + 4].copy_from_slice(&cor_rva.to_le_bytes());
+    raw[dd_clr + 4..dd_clr + 8].copy_from_slice(&72u32.to_le_bytes());
+
+    let report = analyze_bytes("demo_clr.exe", &raw, &AnalyzeOptions::default()).unwrap();
+    let clr = report.pe.clr.as_ref().expect("CLR metadata");
+    assert_eq!(clr.runtime_version.as_deref(), Some("v4.0.30319"));
+    assert!(clr.uncompressed_tables);
+    assert!(clr.has_strong_name);
+    assert_eq!(clr.assembly_name.as_deref(), Some("DemoApp"));
+    assert_eq!(clr.assembly_refs, vec!["mscorlib".to_string()]);
+    assert!(report.triage.findings.iter().any(|f| f.id == "dotnet-uncompressed-metadata"));
+}
+
+#[test]
+fn handles_ep_zero_yara_rel32_wildcards_and_utf16be_strings() {
+    let mut payload = vec![0x90u8; 512];
+    payload[0..6].copy_from_slice(&[0xe8, 0x12, 0x34, 0x56, 0x78, 0xc3]);
+    let mut raw = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: payload,
+        with_rich: true,
+        with_tls: false,
+        with_imports: true,
+        overlay: Vec::new(),
+    });
+    let rep = analyze_bytes("ep_call.exe", &raw, &AnalyzeOptions::default()).unwrap();
+    assert!(rep.yara_rule.contains("e8 ?? ?? ?? ?? c3"));
+    assert!(rep.yara_rule.contains("$ep at pe.entry_point"));
+
+    let ep_off = 0x100 + 4 + 20 + 16;
+    raw[ep_off..ep_off + 4].copy_from_slice(&0u32.to_le_bytes());
+    let rep0 = analyze_bytes("no_ep.dll", &raw, &AnalyzeOptions::default()).unwrap();
+    assert!(rep0.pe.entry_bytes_hex.is_empty());
+    assert!(rep0.pe.entry_disasm.is_empty());
+    assert!(!rep0.yara_rule.contains("$ep at pe.entry_point"));
+
+    let mut str_buf = Vec::new();
+    for ch in "HelloWorld".encode_utf16() {
+        str_buf.extend_from_slice(&ch.to_le_bytes());
+    }
+    str_buf.extend_from_slice(&[0x00, 0x00, 0xff, 0xff]);
+    for ch in "BigEndian".encode_utf16() {
+        str_buf.extend_from_slice(&ch.to_be_bytes());
+    }
+    let summary = extract_strings(&str_buf, 5, true);
+    assert!(summary.sample.iter().any(|s| s == "HelloWorld"));
+    assert!(summary.sample.iter().any(|s| s == "BigEndian"));
+    assert_eq!(summary.utf16_count, 2);
+}
+
+#[test]
+fn enforces_csrf_and_serves_binary_pattern_search() {
+    let raw = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: vec![0x90u8; 512],
+        with_rich: true,
+        with_tls: false,
+        with_imports: true,
+        overlay: Vec::new(),
+    });
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let token = "test-csrf-token-1234";
+    let index = render_html_session(&[], true, token);
+    assert!(index.contains(token));
+    let store = Arc::new(Mutex::new(SessionState::default()));
+    let store_srv = Arc::clone(&store);
+
+    let handle = thread::spawn(move || {
+        for _ in 0..4 {
+            let (stream, _) = listener.accept().unwrap();
+            handle_connection_with_csrf(stream, &index, Arc::clone(&store_srv), token).unwrap();
+        }
+    });
+
+    {
+        let mut client = TcpStream::connect(addr).unwrap();
+        let req = format!(
+            "POST /api/analyze?name=blocked.exe HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+            raw.len()
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        client.write_all(&raw).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 403 Forbidden"));
+    }
+
+    let sha = {
+        let mut client = TcpStream::connect(addr).unwrap();
+        let req = format!(
+            "POST /api/analyze?name=ok.exe HTTP/1.1\r\nHost: localhost\r\nX-PE-Lens-Token: {token}\r\nContent-Length: {}\r\n\r\n",
+            raw.len()
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        client.write_all(&raw).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        let body = resp.split("\r\n\r\n").nth(1).unwrap();
+        let val: serde_json::Value = serde_json::from_str(body).unwrap();
+        val["sha256"].as_str().unwrap().to_string()
+    };
+
+    {
+        let mut client = TcpStream::connect(addr).unwrap();
+        let req = format!(
+            "GET /api/search?sha={sha}&mode=hex&q=4d%205a%20??%2000 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp.contains("\"offset\":0"));
+    }
+
+    {
+        let mut client = TcpStream::connect(addr).unwrap();
+        let req = format!(
+            "GET /api/search?sha={sha}&mode=ascii&q=KERNEL32 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp.contains("\"total_hits\":1"));
+    }
+
+    handle.join().unwrap();
 }
