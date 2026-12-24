@@ -299,12 +299,17 @@ fn handle_connection_internal(
     if method == "POST" {
         if let Some(expected) = csrf_token {
             if provided_csrf.as_deref() != Some(expected) {
+                if content_length > 0 {
+                    let drain = (content_length as u64).min(64 * 1024);
+                    let _ = std::io::copy(&mut reader.by_ref().take(drain), &mut std::io::sink());
+                }
                 write_response(
                     &mut stream,
                     "403 Forbidden",
                     "application/json",
                     br#"{"error":"missing or invalid session token"}"#,
                 )?;
+                let _ = stream.shutdown(std::net::Shutdown::Write);
                 return Ok(());
             }
         }
