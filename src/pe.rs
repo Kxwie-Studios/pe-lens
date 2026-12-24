@@ -22,12 +22,33 @@ const DIR_BASERELOC: usize = 5;
 const DIR_DEBUG: usize = 6;
 const DIR_TLS: usize = 9;
 const DIR_DELAY_IMPORT: usize = 13;
+const DIR_COM_DESCRIPTOR: usize = 14;
+
+const DATA_DIR_NAMES: [&str; 16] = [
+    "Export",
+    "Import",
+    "Resource",
+    "Exception",
+    "Security",
+    "BaseReloc",
+    "Debug",
+    "Architecture",
+    "GlobalPtr",
+    "TLS",
+    "LoadConfig",
+    "BoundImport",
+    "IAT",
+    "DelayImport",
+    "CLRRuntime",
+    "Reserved",
+];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PeInfo {
     pub format: String,
     pub machine: String,
     pub is_dll: bool,
+    pub is_dotnet: bool,
     pub subsystem: String,
     pub timestamp: u32,
     pub entry_point_rva: u32,
@@ -37,6 +58,7 @@ pub struct PeInfo {
     pub size_of_image: u32,
     pub headers_size: usize,
     pub mitigations: Mitigations,
+    pub data_directories: Vec<DataDirectoryEntry>,
     pub rich_header: Option<RichHeader>,
     pub sections: Vec<SectionInfo>,
     pub imports: Vec<ImportDll>,
@@ -50,6 +72,15 @@ pub struct PeInfo {
     pub pdb_path: Option<String>,
     pub authenticode_size: u32,
     pub overlay: Option<OverlayInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DataDirectoryEntry {
+    pub index: usize,
+    pub name: String,
+    pub rva: u32,
+    pub size: u32,
+    pub section: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -319,6 +350,29 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
     );
     let pdb_path = parse_pdb_path(data, &sections, dirs.get(DIR_DEBUG).copied());
     let authenticode_size = dirs.get(DIR_SECURITY).map_or(0, |d| d.size);
+    let is_dotnet = dirs
+        .get(DIR_COM_DESCRIPTOR)
+        .is_some_and(|d| d.rva != 0 && d.size != 0);
+
+    let data_directories: Vec<DataDirectoryEntry> = dirs
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.rva != 0 || d.size != 0)
+        .map(|(idx, d)| {
+            let section = if idx == DIR_SECURITY {
+                Some("file-offset".to_string())
+            } else {
+                section_name_for_rva(d.rva, &sections)
+            };
+            DataDirectoryEntry {
+                index: idx,
+                name: DATA_DIR_NAMES.get(idx).copied().unwrap_or("Unknown").to_string(),
+                rva: d.rva,
+                size: d.size,
+                section,
+            }
+        })
+        .collect();
 
     let cert_end = dirs
         .get(DIR_SECURITY)
@@ -346,6 +400,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         format: if is_pe64 { "PE32+" } else { "PE32" }.to_string(),
         machine: machine_name(machine_raw).to_string(),
         is_dll: (characteristics & IMAGE_FILE_DLL) != 0,
+        is_dotnet,
         subsystem: subsystem_name(subsystem_raw).to_string(),
         timestamp,
         entry_point_rva,
@@ -362,6 +417,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
             force_integrity: (dll_chars & IMAGE_DLLCHARACTERISTICS_FORCE_INTEGRITY) != 0,
             no_seh: (dll_chars & IMAGE_DLLCHARACTERISTICS_NO_SEH) != 0,
         },
+        data_directories,
         rich_header,
         sections,
         imports,
@@ -808,6 +864,19 @@ fn parse_pdb_path(
         }
     }
     None
+}
+
+fn section_name_for_rva(rva: u32, sections: &[SectionInfo]) -> Option<String> {
+    if rva == 0 {
+        return None;
+    }
+    sections
+        .iter()
+        .find(|s| {
+            let span = s.virtual_size.max(s.raw_size);
+            rva >= s.virtual_address && rva < s.virtual_address.saturating_add(span)
+        })
+        .map(|s| s.name.clone())
 }
 
 fn rva_to_offset(rva: u32, sections: &[SectionInfo]) -> Option<usize> {

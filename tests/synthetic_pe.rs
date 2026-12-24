@@ -162,11 +162,14 @@ fn parses_clean_pe_rich_header_imphash_and_api_graph() {
     let rich = report.pe.rich_header.as_ref().expect("rich header");
     assert_eq!(rich.entries[0].tool_name, "Utc1900_C_LTCG");
     assert_eq!(report.triage.api_graph.links.len(), 2);
+    assert!(report.triage.signatures.iter().any(|s| s.name == "MSVC"));
+    assert!(report.pe.data_directories.iter().any(|d| d.name == "Import"));
 
     let html = render_html(Some(&report), false);
     assert!(html.contains("pe-lens"));
     assert!(html.contains("KERNEL32.dll"));
     assert!(html.contains("Utc1900_C_LTCG"));
+    assert!(html.contains(env!("CARGO_PKG_VERSION")));
 
     let text = format_text(&report, true, true, true);
     assert!(text.contains("Entropy Profile"));
@@ -205,6 +208,7 @@ fn flags_packed_binary_and_computes_binary_diff() {
     let base = analyze_bytes("clean.exe", &clean_raw, &AnalyzeOptions::default()).unwrap();
     let cand = analyze_bytes("packed.exe", &packed_raw, &AnalyzeOptions::default()).unwrap();
     assert_eq!(cand.triage.verdict, "packed-or-obfuscated");
+    assert!(cand.triage.signatures.iter().any(|s| s.name == "UPX" && s.kind == "packer"));
 
     let diff = diff_reports(&base, &cand);
     assert!(diff.score_delta > 40);

@@ -3,28 +3,34 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>pe-lens — PE32+ Binary Analyzer</title>
+<title>pe-lens — PE32+ Binary Workstation</title>
 <style>
 :root{--bg:#08090a;--elev:#0f1115;--card:rgba(255,255,255,.028);--card-h:rgba(255,255,255,.052);--bd:rgba(255,255,255,.085);--bd-h:rgba(255,255,255,.18);--ink:#f3f4f6;--ink2:#9ba1ae;--ink3:#646a78;--ok:#34d399;--warn:#f59e0b;--bad:#f87171;--info:#60a5fa;--purple:#a78bfa;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 [data-theme="light"]{--bg:#f8f9fb;--elev:#ffffff;--card:#ffffff;--card-h:#f2f4f8;--bd:rgba(15,17,21,.1);--bd-h:rgba(15,17,21,.22);--ink:#0f1115;--ink2:#4b5262;--ink3:#7c8494;--ok:#059669;--warn:#d97706;--bad:#dc2626;--info:#2563eb;--purple:#7c3aed}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}button{cursor:pointer}
 .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--bd);flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:-.02em}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:-.02em;flex-wrap:wrap}
 .ver{font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--bd);color:var(--ink2)}
 .tabs-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .btn{height:32px;padding:0 11px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--ink);font-size:12.5px;font-weight:500;display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,background .15s}
 .btn:hover{border-color:var(--bd-h);background:var(--card-h)}
 .btn.primary{background:var(--ink);color:var(--bg);border-color:transparent}
+.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 35%,transparent)}
+.btn.danger:hover{background:color-mix(in srgb,var(--bad) 12%,transparent)}
 .btn.active{background:color-mix(in srgb,var(--ink) 12%,transparent);border-color:var(--bd-h)}
-.wrap{max-width:1320px;margin:0 auto;padding:18px 20px 48px;display:grid;gap:16px}
-.dropzone{border:1px dashed var(--bd-h);border-radius:12px;padding:28px;text-align:center;background:var(--card);transition:border-color .15s,background .15s}
+.sample-tab{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 8px 0 11px;border-radius:8px;border:1px solid var(--bd);background:var(--card);font-size:12.5px;font-weight:500}
+.sample-tab.active{background:color-mix(in srgb,var(--ink) 12%,transparent);border-color:var(--bd-h)}
+.sample-tab .close-x{border:none;background:transparent;color:var(--ink3);font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
+.sample-tab .close-x:hover{color:var(--bad);background:var(--card-h)}
+.wrap{max-width:1340px;margin:0 auto;padding:18px 20px 48px;display:grid;gap:16px}
+.dropzone{border:1px dashed var(--bd-h);border-radius:14px;padding:44px 28px;text-align:center;background:var(--card);transition:border-color .15s,background .15s;margin-top:24px}
 .dropzone.drag{border-color:var(--info);background:color-mix(in srgb,var(--info) 8%,transparent)}
-.dropzone h2{margin:0 0 6px;font-size:16px;font-weight:600}
-.dropzone p{margin:0 0 14px;color:var(--ink2);font-size:13px}
+.dropzone h2{margin:0 0 8px;font-size:18px;font-weight:600;letter-spacing:-.02em}
+.dropzone p{margin:0 auto 18px;max-width:560px;color:var(--ink2);font-size:13px}
 .grid-hero{display:grid;grid-template-columns:240px 1fr;gap:14px}
 .card{border:1px solid var(--bd);border-radius:12px;background:var(--card);padding:15px 16px}
-.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .card-title{margin:0;font-size:13px;font-weight:600;letter-spacing:-.01em}
 .muted{color:var(--ink3);font-size:12px}
 .mono{font-family:var(--mono)}
@@ -37,13 +43,16 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}
 .kv{padding:10px 12px;border-radius:9px;border:1px solid var(--bd);background:var(--elev)}
 .kv .k{font-size:11px;color:var(--ink3);display:block;margin-bottom:2px}
 .kv .v{font-family:var(--mono);font-size:12.5px;font-weight:500;word-break:break-all}
-.mit-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.mit-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 .pill{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:6px;border:1px solid var(--bd);color:var(--ink3);display:inline-flex;align-items:center;gap:5px}
 .pill.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
 .pill.off{color:var(--ink3)}
 .pill.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
 .pill.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
 .pill.info{color:var(--info);border-color:color-mix(in srgb,var(--info) 40%,transparent)}
+.pill.purple{color:var(--purple);border-color:color-mix(in srgb,var(--purple) 40%,transparent)}
+.pill.click{cursor:pointer;transition:background .12s}
+.pill.click:hover{background:var(--card-h)}
 .hashes{display:grid;gap:6px}
 .hash-row{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:11.5px;padding:6px 9px;border-radius:7px;background:var(--elev);border:1px solid var(--bd)}
 .hash-row .lbl{color:var(--ink3);width:66px;flex-shrink:0}
@@ -64,6 +73,8 @@ th{text-align:left;font-size:11px;font-weight:600;color:var(--ink3);padding:8px 
 td{padding:8px 10px;border-bottom:1px solid var(--bd);vertical-align:top}
 tr:last-child td{border-bottom:none}
 tr.clickable{cursor:pointer}tr.clickable:hover{background:var(--card-h)}
+.ent-bar-track{width:76px;height:6px;border-radius:999px;background:var(--elev);border:1px solid var(--bd);overflow:hidden;display:inline-block;vertical-align:middle;margin-left:6px}
+.ent-bar-fill{height:100%;border-radius:999px}
 .hex-box{font-family:var(--mono);font-size:11.5px;line-height:1.65;background:var(--elev);border:1px solid var(--bd);border-radius:9px;padding:12px;overflow-x:auto;white-space:pre;margin-top:12px;color:var(--ink2)}
 .search{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--elev);font-size:12.5px;min-width:240px}
 .api-chip-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
@@ -74,32 +85,35 @@ tr.clickable{cursor:pointer}tr.clickable:hover{background:var(--card-h)}
 .sev.low{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}
 .sev.info{background:color-mix(in srgb,var(--ink3) 18%,transparent);color:var(--ink2)}
 .diff-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.diff-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 select{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--elev);font-size:12.5px}
 .hidden{display:none!important}
-@media(max-width:960px){.grid-hero,.grid-charts{grid-template-columns:1fr}.kv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:960px){.grid-hero,.grid-charts,.diff-grid{grid-template-columns:1fr}.kv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
     <span>pe-lens</span>
-    <span class="ver">v2.0.0</span>
+    <span class="ver">v__PE_LENS_VERSION__</span>
     <div class="tabs-bar" id="sample-tabs"></div>
   </div>
   <div class="tabs-bar">
-    <input type="file" id="file-input" class="hidden" accept=".exe,.dll,.sys,.ocx,.scr,.efi,*/*">
+    <input type="file" id="file-input" class="hidden" multiple accept=".exe,.dll,.sys,.ocx,.scr,.efi,*/*">
     <button class="btn hidden" id="upload-btn" type="button">+ Analyze PE</button>
+    <button class="btn hidden" id="export-html-btn" type="button">Export HTML</button>
     <button class="btn" id="export-json-btn" type="button">Export JSON</button>
     <button class="btn" id="theme-btn" type="button">Theme</button>
+    <button class="btn danger hidden" id="quit-btn" type="button">Quit</button>
   </div>
 </header>
 
 <main class="wrap">
   <section class="dropzone hidden" id="dropzone">
-    <h2>Drop a Windows PE binary to inspect</h2>
-    <p>Parses PE32 / PE32+ locally in Rust with zero unsafe code: entropy curves, API capability graphs, Rich headers, imphash, relocations, and hex previews.</p>
-    <button class="btn primary" id="drop-pick-btn" type="button">Select .exe / .dll / .sys</button>
-    <div class="muted" id="upload-error" style="margin-top:10px;color:var(--bad)"></div>
+    <h2>Drop Windows PE binaries to inspect</h2>
+    <p>Parses PE32 / PE32+ locally in Rust with zero unsafe code: sliding-window entropy curves, interactive DLL-to-API graphs, packer &amp; compiler signatures, data directories, Rich headers, imphash, hex previews, and binary diffing. Drop two files to compare side by side.</p>
+    <button class="btn primary" id="drop-pick-btn" type="button">Open .exe / .dll / .sys</button>
+    <div class="muted" id="upload-error" style="margin-top:12px;color:var(--bad)"></div>
   </section>
 
   <div id="workspace" class="hidden" style="display:grid;gap:16px">
@@ -111,7 +125,7 @@ select{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);b
     <section class="card">
       <div class="card-head">
         <h3 class="card-title">PE Memory &amp; Section Map</h3>
-        <span class="muted">Click any segment to inspect hex bytes and digest</span>
+        <span class="muted">Click any segment to inspect hex bytes and BLAKE3 digest</span>
       </div>
       <div class="mem-bar" id="mem-bar"></div>
       <div class="mem-legend" id="mem-legend"></div>
@@ -143,7 +157,7 @@ select{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);b
         <button class="btn active" data-tab="findings" type="button">Findings</button>
         <button class="btn" data-tab="sections" type="button">Sections &amp; Hex</button>
         <button class="btn" data-tab="imports" type="button">Imports &amp; Exports</button>
-        <button class="btn" data-tab="artifacts" type="button">Rich / Relocs / TLS</button>
+        <button class="btn" data-tab="artifacts" type="button">PE Internals</button>
         <button class="btn" data-tab="strings" type="button">Strings &amp; IOCs</button>
         <button class="btn hidden" data-tab="diff" id="diff-tab-btn" type="button">Binary Diff</button>
       </div>
@@ -164,6 +178,7 @@ const state = {
   graphFilter: null,
   importQuery: "",
   stringQuery: "",
+  iocFilter: "all",
   diffBase: 0,
   diffCand: 1
 };
@@ -176,7 +191,29 @@ const hex = n => "0x" + Number(n >>> 0).toString(16);
 function init() {
   if (LIVE_MODE) {
     el("upload-btn").classList.remove("hidden");
+    el("export-html-btn").classList.remove("hidden");
+    el("quit-btn").classList.remove("hidden");
     setupUpload();
+    el("export-html-btn").onclick = async () => {
+      const r = currentReport();
+      if (!r) return;
+      try {
+        const resp = await fetch(`/api/export-html?sha=${encodeURIComponent(r.sha256)}`);
+        if (!resp.ok) return;
+        const html = await resp.text();
+        const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${shortName(r.target)}.pe-lens.html`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      } catch {}
+    };
+    el("quit-btn").onclick = async () => {
+      try { await fetch("/api/shutdown", { method: "POST" }); } catch {}
+      document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;font-family:var(--sans);color:var(--ink2)"><div><h2 style="color:var(--ink);margin:0 0 6px;text-align:center">pe-lens stopped</h2><p style="margin:0;text-align:center">You can close this window.</p></div></div>`;
+      setTimeout(() => window.close(), 200);
+    };
   }
   el("theme-btn").onclick = () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -216,34 +253,43 @@ function setupUpload() {
   const pick = () => input.click();
   el("upload-btn").onclick = pick;
   el("drop-pick-btn").onclick = pick;
-  input.onchange = () => { if (input.files[0]) uploadFile(input.files[0]); input.value = ""; };
+  input.onchange = () => {
+    if (input.files?.length) uploadFiles([...input.files]);
+    input.value = "";
+  };
   ["dragenter","dragover"].forEach(ev => window.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("drag"); }));
   ["dragleave","drop"].forEach(ev => window.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("drag"); }));
   window.addEventListener("drop", e => {
-    const file = e.dataTransfer?.files?.[0];
-    if (file) uploadFile(file);
+    const files = e.dataTransfer?.files;
+    if (files?.length) uploadFiles([...files]);
   });
 }
 
-async function uploadFile(file) {
+async function uploadFiles(files) {
   el("upload-error").textContent = "";
-  try {
-    const buf = await file.arrayBuffer();
-    const resp = await fetch(`/api/analyze?name=${encodeURIComponent(file.name)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: buf
-    });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-    state.reports.push(data);
-    state.activeIdx = state.reports.length - 1;
-    state.graphFilter = null;
-    state.selectedHex = "entrypoint";
-    renderAll();
-  } catch (err) {
-    el("upload-error").textContent = `Analysis failed: ${err.message}`;
+  for (const file of files) {
+    try {
+      const buf = await file.arrayBuffer();
+      const resp = await fetch(`/api/analyze?name=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: buf
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      state.reports.push(data);
+      state.activeIdx = state.reports.length - 1;
+      state.graphFilter = null;
+      state.selectedHex = "entrypoint";
+      if (state.reports.length >= 2) {
+        state.diffBase = state.reports.length - 2;
+        state.diffCand = state.reports.length - 1;
+      }
+    } catch (err) {
+      el("upload-error").textContent = `Analysis failed (${file.name}): ${err.message}`;
+    }
   }
+  renderAll();
 }
 
 function renderAll() {
@@ -265,14 +311,28 @@ function renderAll() {
 function renderSampleTabs() {
   const wrap = el("sample-tabs");
   if (!state.reports.length) { wrap.innerHTML = ""; return; }
-  wrap.innerHTML = state.reports.map((r, i) =>
-    `<button class="btn ${i === state.activeIdx ? "active" : ""}" data-idx="${i}" type="button">${esc(shortName(r.target))} <span class="mono muted">${r.triage.score}</span></button>`
-  ).join("");
-  wrap.querySelectorAll("button").forEach(b => {
+  wrap.innerHTML = state.reports.map((r, i) => `
+    <span class="sample-tab ${i === state.activeIdx ? "active" : ""}">
+      <button type="button" data-idx="${i}" style="border:none;background:transparent;padding:0;display:inline-flex;align-items:center;gap:6px">
+        ${esc(shortName(r.target))} <span class="mono muted">${r.triage.score}</span>
+      </button>
+      ${LIVE_MODE ? `<button type="button" class="close-x" data-close="${i}" title="Close sample">×</button>` : ""}
+    </span>`).join("");
+  wrap.querySelectorAll("button[data-idx]").forEach(b => {
     b.onclick = () => {
       state.activeIdx = Number(b.dataset.idx);
       state.graphFilter = null;
       state.selectedHex = "entrypoint";
+      renderAll();
+    };
+  });
+  wrap.querySelectorAll("button[data-close]").forEach(b => {
+    b.onclick = e => {
+      e.stopPropagation();
+      const idx = Number(b.dataset.close);
+      state.reports.splice(idx, 1);
+      if (state.activeIdx >= state.reports.length) state.activeIdx = Math.max(0, state.reports.length - 1);
+      if (state.activeTab === "diff" && state.reports.length < 2) state.activeTab = "findings";
       renderAll();
     };
   });
@@ -295,9 +355,17 @@ function renderGauge(r) {
     <span class="muted">${r.triage.findings.length} finding(s) · ${Object.keys(r.triage.capabilities).length} capability buckets</span>`;
 }
 
+function sigClass(kind) {
+  if (kind === "packer") return "bad";
+  if (kind === "protector") return "warn";
+  if (kind === "runtime") return "purple";
+  return "info";
+}
+
 function renderOverview(r) {
   const pe = r.pe;
   const m = pe.mitigations;
+  const sigs = r.triage.signatures || [];
   const mits = [
     ["ASLR", m.aslr], ["High-Entropy VA", m.high_entropy_va], ["DEP / NX", m.dep],
     ["CFG", m.cfg], ["ForceIntegrity", m.force_integrity], ["NoSEH", m.no_seh],
@@ -313,8 +381,9 @@ function renderOverview(r) {
   el("overview-card").innerHTML = `
     <div class="card-head">
       <h3 class="card-title mono">${esc(shortName(r.target))}</h3>
-      <span class="muted">${esc(pe.format)} · ${esc(pe.machine)} · ${esc(pe.subsystem)}${pe.is_dll ? " · DLL" : ""}</span>
+      <span class="muted">${esc(pe.format)} · ${esc(pe.machine)} · ${esc(pe.subsystem)}${pe.is_dll ? " · DLL" : ""}${pe.is_dotnet ? " · CLR" : ""}</span>
     </div>
+    ${sigs.length ? `<div class="mit-row">${sigs.map(s => `<span class="pill ${sigClass(s.kind)}" title="${esc(s.evidence)}">${esc(s.name)} <span style="opacity:.65">(${esc(s.kind)})</span></span>`).join("")}</div>` : ""}
     <div class="kv-grid">
       <div class="kv"><span class="k">File Size</span><span class="v">${fmtBytes(r.file_size)}</span></div>
       <div class="kv"><span class="k">Entry Point</span><span class="v">${hex(pe.entry_point_rva)} (${esc(pe.entry_section || "unmapped")})</span></div>
@@ -462,7 +531,7 @@ function renderApiGraph(r) {
   }
 
   el("api-graph-title").textContent = "DLL → API Capability Graph";
-  el("api-graph-hint").textContent = state.graphFilter ? `Filtered: ${state.graphFilter.label} (click to reset)` : "Click a DLL or capability node";
+  el("api-graph-hint").textContent = state.graphFilter ? `Filtered: ${state.graphFilter.label} (click to reset)` : "Click a node or API pill";
 
   const W = 560, rows = Math.max(dlls.length, buckets.length, 3), H = Math.max(220, rows * 34 + 24);
   const dllPos = {}, bktPos = {};
@@ -519,9 +588,17 @@ function renderApiGraph(r) {
 
   const shownApis = g.links
     .filter(l => !state.graphFilter || (state.graphFilter.type === "dll" ? l.dll === state.graphFilter.id : l.bucket === state.graphFilter.id))
-    .flatMap(l => l.apis.map(a => `${l.dll}!${a}`));
-  detail.innerHTML = shownApis.slice(0, 24).map(a => `<span class="pill info">${esc(a)}</span>`).join("") +
+    .flatMap(l => l.apis.map(a => ({ full: `${l.dll}!${a}`, api: a })));
+  detail.innerHTML = shownApis.slice(0, 24).map(a => `<button type="button" class="pill info click" data-api="${esc(a.api)}">${esc(a.full)}</button>`).join("") +
     (shownApis.length > 24 ? `<span class="pill">+${shownApis.length - 24} more</span>` : "");
+  detail.querySelectorAll("button[data-api]").forEach(btn => {
+    btn.onclick = () => {
+      state.importQuery = btn.dataset.api;
+      state.activeTab = "imports";
+      updateTabButtons();
+      renderTabPanel();
+    };
+  });
 }
 
 function updateTabButtons() {
@@ -540,6 +617,14 @@ function formatHexDump(hexStr, baseAddr) {
     lines.push(`${(baseAddr + off).toString(16).padStart(8, "0")}  ${hexPart}  |${ascPart}|`);
   }
   return lines.join("\n");
+}
+
+function collectImportSet(report) {
+  const out = new Set();
+  for (const d of [...report.pe.imports, ...report.pe.delay_imports]) {
+    for (const f of d.functions) out.add(`${d.dll.toLowerCase()}!${f}`);
+  }
+  return out;
 }
 
 function renderTabPanel() {
@@ -565,17 +650,21 @@ function renderTabPanel() {
     const baseAddr = sec ? sec.raw_offset : r.pe.entry_point_rva;
     panel.innerHTML = `
       <table><thead><tr><th>NAME</th><th>RVA</th><th>VSIZE</th><th>RSIZE</th><th>PERM</th><th>ENTROPY</th><th>PEAK</th><th>BLAKE3</th></tr></thead>
-      <tbody>${r.pe.sections.map(s => `
+      <tbody>${r.pe.sections.map(s => {
+        const col = s.entropy >= 7.2 ? "var(--bad)" : s.entropy >= 6.8 ? "var(--warn)" : "var(--info)";
+        const pct = Math.min(100, (s.entropy / 8) * 100).toFixed(0);
+        return `
         <tr class="clickable" data-sec="${esc(s.name)}">
           <td class="mono" style="font-weight:600">${esc(s.name)}</td>
           <td class="mono">${hex(s.virtual_address)}</td>
           <td class="mono">${fmtBytes(s.virtual_size)}</td>
           <td class="mono">${fmtBytes(s.raw_size)}</td>
           <td class="mono"><span class="pill ${s.is_rwx?"bad":""}">${esc(s.permissions)}</span></td>
-          <td class="mono" style="color:${s.entropy>=7.2?"var(--bad)":s.entropy>=6.8?"var(--warn)":"var(--ink)"}">${s.entropy.toFixed(2)}</td>
+          <td class="mono" style="white-space:nowrap;color:${col}">${s.entropy.toFixed(2)}<span class="ent-bar-track"><span class="ent-bar-fill" style="width:${pct}%;background:${col}"></span></span></td>
           <td class="mono">${s.peak_entropy.toFixed(2)}</td>
           <td class="mono muted">${esc(s.blake3.slice(0,16))}</td>
-        </tr>`).join("")}
+        </tr>`;
+      }).join("")}
       </tbody></table>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px">
         <span class="mono muted">${esc(hexLabel)}</span>
@@ -620,6 +709,7 @@ function renderTabPanel() {
   if (state.activeTab === "artifacts") {
     const rich = r.pe.rich_header;
     const rel = r.pe.relocations;
+    const dirs = r.pe.data_directories || [];
     panel.innerHTML = `
       <div class="kv-grid">
         <div class="kv"><span class="k">Relocation Blocks / Entries</span><span class="v">${rel.blocks} / ${rel.entries}</span></div>
@@ -627,7 +717,11 @@ function renderTabPanel() {
         <div class="kv"><span class="k">TLS Callbacks</span><span class="v">${r.pe.tls_callbacks.length ? r.pe.tls_callbacks.map(v => "0x"+v.toString(16)).join(", ") : "none"}</span></div>
         <div class="kv"><span class="k">Overlay</span><span class="v">${r.pe.overlay ? `${fmtBytes(r.pe.overlay.size)} (ent ${r.pe.overlay.entropy.toFixed(2)})` : "none"}</span></div>
       </div>
-      <h4 class="card-title" style="margin:12px 0 8px">MSVC Rich Header ${rich ? `<span class="mono muted">xor=${hex(rich.xor_key)} · blake3=${esc(rich.hash_blake3.slice(0,16))}</span>` : '<span class="muted">(absent)</span>'}</h4>
+      <h4 class="card-title" style="margin:12px 0 8px">Active PE Data Directories (${dirs.length})</h4>
+      ${dirs.length ? `<table><thead><tr><th>IDX</th><th>DIRECTORY</th><th>RVA / OFFSET</th><th>SIZE</th><th>SECTION</th></tr></thead><tbody>
+        ${dirs.map(d => `<tr><td class="mono muted">#${d.index}</td><td class="mono" style="font-weight:500">${esc(d.name)}</td><td class="mono">${hex(d.rva)}</td><td class="mono">${fmtBytes(d.size)}</td><td class="mono muted">${esc(d.section || "unmapped")}</td></tr>`).join("")}
+      </tbody></table>` : `<p class="muted">No active data directories.</p>`}
+      <h4 class="card-title" style="margin:16px 0 8px">MSVC Rich Header ${rich ? `<span class="mono muted">xor=${hex(rich.xor_key)} · blake3=${esc(rich.hash_blake3.slice(0,16))}</span>` : '<span class="muted">(absent)</span>'}</h4>
       ${rich && rich.entries.length ? `<table><thead><tr><th>TOOLSET</th><th>PROD ID</th><th>BUILD</th><th>OBJECTS</th></tr></thead><tbody>
         ${rich.entries.map(e => `<tr><td class="mono">${esc(e.tool_name)}</td><td class="mono muted">${hex(e.prod_id)}</td><td class="mono">${e.build_id}</td><td class="mono">${e.count}</td></tr>`).join("")}
       </tbody></table>` : `<p class="muted">No Rich Header entries decoded.</p>`}`;
@@ -636,15 +730,26 @@ function renderTabPanel() {
 
   if (state.activeTab === "strings") {
     const q = state.stringQuery.trim().toLowerCase();
-    const iocs = r.strings.indicators.filter(i => !q || i.value.toLowerCase().includes(q) || i.kind.includes(q));
+    const kinds = ["all", ...new Set(r.strings.indicators.map(i => i.kind))];
+    if (!kinds.includes(state.iocFilter)) state.iocFilter = "all";
+    const iocs = r.strings.indicators.filter(i =>
+      (state.iocFilter === "all" || i.kind === state.iocFilter) &&
+      (!q || i.value.toLowerCase().includes(q) || i.kind.includes(q))
+    );
     const sample = r.strings.sample.filter(s => !q || s.toLowerCase().includes(q));
     panel.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap">
-        <input class="search" id="str-search" type="search" placeholder="Filter IOCs or strings…" value="${esc(state.stringQuery)}">
+        <div class="tabs-bar">
+          <input class="search" id="str-search" type="search" placeholder="Filter IOCs or strings…" value="${esc(state.stringQuery)}">
+          ${kinds.map(k => `<button type="button" class="btn ${state.iocFilter===k?"active":""}" data-ioc="${esc(k)}">${esc(k)}</button>`).join("")}
+        </div>
         <span class="muted">ASCII: ${r.strings.ascii_count} · UTF-16LE: ${r.strings.utf16_count} · IOCs: ${r.strings.indicators.length}</span>
       </div>
       ${iocs.length ? `<div style="margin-bottom:12px">${iocs.map(i => `<div class="finding-row"><span class="sev info">${esc(i.kind)}</span><span class="mono" style="word-break:break-all">${esc(i.value)}</span></div>`).join("")}</div>` : `<p class="muted">No URL/IP/registry/PDB indicators matched.</p>`}
       ${sample.length ? `<div class="hex-box">${esc(sample.join("\n"))}</div>` : ""}`;
+    panel.querySelectorAll("button[data-ioc]").forEach(btn => {
+      btn.onclick = () => { state.iocFilter = btn.dataset.ioc; renderTabPanel(); };
+    });
     const inp = el("str-search");
     inp.oninput = () => { state.stringQuery = inp.value; renderTabPanel(); el("str-search").focus(); el("str-search").setSelectionRange(state.stringQuery.length, state.stringQuery.length); };
     return;
@@ -655,13 +760,24 @@ function renderTabPanel() {
     const b = state.reports[Math.min(state.diffBase, state.reports.length - 1)];
     const c = state.reports[Math.min(state.diffCand, state.reports.length - 1)];
     const bSecs = Object.fromEntries(b.pe.sections.map(s => [s.name, s]));
-    const rows = c.pe.sections.map(cs => {
-      const bs = bSecs[cs.name];
-      const ed = bs ? (cs.entropy - bs.entropy) : cs.entropy;
-      return `<tr><td class="mono">${esc(cs.name)}</td><td class="mono">${bs ? bs.entropy.toFixed(2) : "NEW"} → ${cs.entropy.toFixed(2)}</td>
+    const cSecs = Object.fromEntries(c.pe.sections.map(s => [s.name, s]));
+    const allNames = [...new Set([...b.pe.sections.map(s => s.name), ...c.pe.sections.map(s => s.name)])];
+    const rows = allNames.map(name => {
+      const bs = bSecs[name], cs = cSecs[name];
+      if (!bs && cs) return `<tr><td class="mono">${esc(name)}</td><td class="mono">NEW → ${cs.entropy.toFixed(2)}</td><td class="mono" style="color:var(--warn)">+${cs.entropy.toFixed(2)}</td><td class="mono">+${fmtBytes(cs.raw_size)}</td><td class="mono"><span class="pill warn">added</span></td></tr>`;
+      if (bs && !cs) return `<tr><td class="mono">${esc(name)}</td><td class="mono">${bs.entropy.toFixed(2)} → REMOVED</td><td class="mono muted">-${bs.entropy.toFixed(2)}</td><td class="mono">-${fmtBytes(bs.raw_size)}</td><td class="mono"><span class="pill bad">removed</span></td></tr>`;
+      const ed = cs.entropy - bs.entropy;
+      const sd = cs.raw_size - bs.raw_size;
+      return `<tr><td class="mono">${esc(name)}</td><td class="mono">${bs.entropy.toFixed(2)} → ${cs.entropy.toFixed(2)}</td>
         <td class="mono" style="color:${ed>0.3?"var(--bad)":ed<-0.3?"var(--ok)":"var(--ink2)"}">${ed>=0?"+":""}${ed.toFixed(2)}</td>
-        <td class="mono">${bs ? (cs.blake3===bs.blake3?"unchanged":"modified") : "added"}</td></tr>`;
+        <td class="mono">${sd>=0?"+":""}${sd} B</td>
+        <td class="mono">${cs.blake3===bs.blake3?"unchanged":"modified"}</td></tr>`;
     }).join("");
+
+    const bImps = collectImportSet(b), cImps = collectImportSet(c);
+    const addedImps = [...cImps].filter(x => !bImps.has(x));
+    const removedImps = [...bImps].filter(x => !cImps.has(x));
+
     panel.innerHTML = `
       <div class="diff-controls">
         <span class="muted">Baseline:</span><select id="diff-b">${opts}</select>
@@ -671,9 +787,13 @@ function renderTabPanel() {
         <div class="kv"><span class="k">Size Delta</span><span class="v">${c.file_size - b.file_size >= 0 ? "+" : ""}${c.file_size - b.file_size} B</span></div>
         <div class="kv"><span class="k">Score Delta</span><span class="v">${b.triage.score} → ${c.triage.score}</span></div>
         <div class="kv"><span class="k">Imphash</span><span class="v">${b.pe.imphash === c.pe.imphash ? "identical" : "changed"}</span></div>
-        <div class="kv"><span class="k">Verdict</span><span class="v">${esc(b.triage.verdict)} → ${esc(c.triage.verdict)}</span></div>
+        <div class="kv"><span class="k">Imports Delta</span><span class="v">+${addedImps.length} / -${removedImps.length}</span></div>
       </div>
-      <table><thead><tr><th>SECTION</th><th>ENTROPY</th><th>DELTA</th><th>STATE</th></tr></thead><tbody>${rows}</tbody></table>`;
+      <table><thead><tr><th>SECTION</th><th>ENTROPY</th><th>DELTA</th><th>RAW SIZE Δ</th><th>STATE</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="diff-grid">
+        <div class="kv"><span class="k">Added Imports (${addedImps.length})</span><div class="api-chip-list">${addedImps.length ? addedImps.slice(0,24).map(a => `<span class="pill warn">+ ${esc(a)}</span>`).join("") : '<span class="muted">None</span>'}</div></div>
+        <div class="kv"><span class="k">Removed Imports (${removedImps.length})</span><div class="api-chip-list">${removedImps.length ? removedImps.slice(0,24).map(a => `<span class="pill on">- ${esc(a)}</span>`).join("") : '<span class="muted">None</span>'}</div></div>
+      </div>`;
     el("diff-b").value = String(state.diffBase);
     el("diff-c").value = String(state.diffCand);
     el("diff-b").onchange = e => { state.diffBase = Number(e.target.value); renderTabPanel(); };

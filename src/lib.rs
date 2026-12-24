@@ -81,7 +81,7 @@ pub fn analyze_bytes(
     options: &AnalyzeOptions,
 ) -> Result<AnalysisReport, PeError> {
     let pe = parse_pe(data)?;
-    let triage = evaluate_triage(&pe);
+    let triage = evaluate_triage(&pe, data);
     let profile = entropy_profile(data, 160, |off| section_for_offset(&pe, off));
     let strings = extract_strings(data, options.min_string_len, options.include_string_sample);
     Ok(AnalysisReport {

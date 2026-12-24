@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.1.0
+
+### Added
+- Double-clicking `pe-lens` (launching with zero arguments) now starts the visual workstation GUI directly instead of printing CLI help and exiting.
+- Standalone desktop app window launch on Windows (`msedge --app` / `chrome --app` with automatic fallback to the default browser; `--browser` opens a standard browser tab).
+- Packer, protector, runtime, and compiler signature detection (`UPX`, `VMProtect`, `Themida / WinLicense`, `Enigma`, `ASPack`, `MPRESS`, `Kiwi Shield`, `.NET / CLR`, `Rust`, `Go`, `PyInstaller`, `NSIS`, `Inno Setup`, `MSVC`, `MinGW / GCC`).
+- Full active PE Data Directories inspector (`Export` through `CLRRuntime` with RVA, size, and mapped section) in the `PE Internals` tab.
+- Multi-file drag-and-drop / file picker, per-sample tab close, inline section entropy bars, clickable API pills jumping straight into filtered Imports, IOC category filter pills, expanded Binary Diff (added/removed sections and imports), one-click `Export HTML` from the live GUI, and graceful `Quit` server shutdown (`POST /api/shutdown`).
+
 ## v2.0.0
 
 ### Added

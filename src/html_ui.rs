@@ -12,4 +12,5 @@ pub fn render_html(initial_report: Option<&AnalysisReport>, live_mode: bool) -> 
     template
         .replace("__INITIAL_REPORT_JSON__", &initial_json)
         .replace("__LIVE_MODE__", if live_mode { "true" } else { "false" })
+        .replace("__PE_LENS_VERSION__", env!("CARGO_PKG_VERSION"))
 }

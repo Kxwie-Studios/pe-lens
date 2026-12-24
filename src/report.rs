@@ -46,6 +46,15 @@ pub fn format_text(
             &rich.hash_blake3[..16]
         );
     }
+    if !report.triage.signatures.is_empty() {
+        let sigs: Vec<String> = report
+            .triage
+            .signatures
+            .iter()
+            .map(|s| format!("{} [{}]", s.name, s.kind))
+            .collect();
+        let _ = writeln!(out, "signatures={}", sigs.join(", "));
+    }
     let _ = writeln!(
         out,
         "triage={}/100 ({})  imports={} ({} DLLs, {} delay)  exports={}  relocs={}  tls={}",

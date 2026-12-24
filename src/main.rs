@@ -12,7 +12,14 @@ use pe_lens::{analyze_file, AnalyzeOptions};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
+    if args.is_empty() {
+        if let Err(err) = serve_ui(None, 0, true, true) {
+            eprintln!("error: failed to launch GUI workstation: {err}");
+            process::exit(1);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "-h" || a == "--help") {
         print_usage();
         return;
     }
@@ -35,6 +42,7 @@ fn main() {
     let mut json = false;
     let mut html_out: Option<String> = None;
     let mut launch_ui = false;
+    let mut browser_tab = false;
     let mut port: u16 = 0;
     let mut no_open = false;
     let mut show_imports = false;
@@ -50,6 +58,7 @@ fn main() {
             "--strings" => show_strings = true,
             "--graph" => show_graph = true,
             "--ui" => launch_ui = true,
+            "--browser" => browser_tab = true,
             "--no-open" => no_open = true,
             "--port" => {
                 i += 1;
@@ -90,7 +99,7 @@ fn main() {
 
     let Some(path) = target else {
         if launch_ui {
-            if let Err(err) = serve_ui(None, port, !no_open) {
+            if let Err(err) = serve_ui(None, port, !no_open, !browser_tab) {
                 eprintln!("error: failed to launch GUI server: {err}");
                 process::exit(1);
             }
@@ -126,7 +135,7 @@ fn main() {
     }
 
     if launch_ui {
-        if let Err(err) = serve_ui(Some(report), port, !no_open) {
+        if let Err(err) = serve_ui(Some(report), port, !no_open, !browser_tab) {
             eprintln!("error: failed to launch GUI server: {err}");
             process::exit(1);
         }
@@ -150,6 +159,7 @@ fn run_ui_command(args: &[String]) {
     let mut target: Option<String> = None;
     let mut port: u16 = 0;
     let mut no_open = false;
+    let mut browser_tab = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -158,6 +168,7 @@ fn run_ui_command(args: &[String]) {
                 port = parse_port(args.get(i));
             }
             "--no-open" => no_open = true,
+            "--browser" => browser_tab = true,
             flag if flag.starts_with('-') => {
                 eprintln!("error: unknown flag '{flag}'");
                 process::exit(2);
@@ -181,7 +192,7 @@ fn run_ui_command(args: &[String]) {
         }
     });
 
-    if let Err(err) = serve_ui(initial, port, !no_open) {
+    if let Err(err) = serve_ui(initial, port, !no_open, !browser_tab) {
         eprintln!("error: failed to launch GUI server: {err}");
         process::exit(1);
     }
@@ -241,11 +252,13 @@ fn print_usage() {
     println!(
         "pe-lens {} - PE32+ binary & obfuscation analyzer\n\n\
          USAGE:\n    \
+         pe-lens                           Launch visual GUI workstation (default on double-click)\n    \
          pe-lens <file> [OPTIONS]\n    \
-         pe-lens ui [file] [--port <n>] [--no-open]\n    \
+         pe-lens ui [file] [--port <n>] [--browser] [--no-open]\n    \
          pe-lens diff <baseline> <candidate> [--json]\n\n\
          OPTIONS:\n    \
-         --ui              Open interactive visual workstation GUI in browser\n    \
+         --ui              Open interactive visual workstation GUI\n    \
+         --browser         Open GUI in a regular browser tab instead of standalone app window\n    \
          --html <file>     Export standalone offline interactive HTML report\n    \
          --graph           Show Unicode entropy sparkline and section bars in CLI\n    \
          --json            Output structured JSON report\n    \
@@ -253,7 +266,7 @@ fn print_usage() {
          --strings         Include extracted string sample and indicators\n    \
          --min-str <n>     Minimum string length (default: 5, min: 4)\n    \
          --port <n>        Bind local GUI server to a specific port (default: auto)\n    \
-         --no-open         Start GUI server without auto-opening browser\n    \
+         --no-open         Start GUI server without auto-opening a window\n    \
          -V, --version     Print version\n    \
          -h, --help        Print help",
         env!("CARGO_PKG_VERSION")

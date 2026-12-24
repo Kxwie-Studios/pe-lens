@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::html_ui::render_html;
@@ -9,37 +11,61 @@ use crate::{analyze_bytes, AnalysisReport, AnalyzeOptions};
 
 const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
 
+type ReportStore = Arc<Mutex<HashMap<String, AnalysisReport>>>;
+
 pub fn serve_ui(
     initial: Option<AnalysisReport>,
     port: u16,
     open_browser: bool,
+    app_window: bool,
 ) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let addr = listener.local_addr()?;
     let url = format!("http://127.0.0.1:{}", addr.port());
     let html = Arc::new(render_html(initial.as_ref(), true));
+    let store: ReportStore = Arc::new(Mutex::new(HashMap::new()));
+    if let Some(rep) = initial {
+        if let Ok(mut guard) = store.lock() {
+            guard.insert(rep.sha256.clone(), rep);
+        }
+    }
+    let shutdown = Arc::new(AtomicBool::new(false));
 
-    println!("pe-lens GUI running at {url}");
-    println!("Press Ctrl+C to stop.");
+    println!("pe-lens v{} GUI running at {url}", env!("CARGO_PKG_VERSION"));
+    println!("Drop any .exe / .dll / .sys into the window. Press Ctrl+C or click Quit in the GUI to exit.");
 
     if open_browser {
-        launch_browser(&url);
+        launch_ui(&url, app_window);
     }
 
     for stream in listener.incoming() {
+        if shutdown.load(Ordering::Acquire) {
+            break;
+        }
         let Ok(stream) = stream else {
             continue;
         };
         let page = Arc::clone(&html);
+        let flag = Arc::clone(&shutdown);
+        let cache = Arc::clone(&store);
         thread::spawn(move || {
-            let _ = handle_connection(stream, &page);
+            let _ = handle_connection_internal(stream, &page, Some(cache), Some((flag, addr)));
         });
     }
 
     Ok(())
 }
 
-pub fn handle_connection(mut stream: TcpStream, index_html: &str) -> std::io::Result<()> {
+pub fn handle_connection(stream: TcpStream, index_html: &str) -> std::io::Result<()> {
+    handle_connection_internal(stream, index_html, None, None)
+}
+
+fn handle_connection_internal(
+    mut stream: TcpStream,
+    index_html: &str,
+    store: Option<ReportStore>,
+    shutdown: Option<(Arc<AtomicBool>, SocketAddr)>,
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line)? == 0 {
@@ -77,6 +103,35 @@ pub fn handle_connection(mut stream: TcpStream, index_html: &str) -> std::io::Re
         return Ok(());
     }
 
+    if method == "GET" && target.starts_with("/api/export-html") {
+        let sha = extract_query_param(target, "sha").unwrap_or_default();
+        let report = store
+            .as_ref()
+            .and_then(|s| s.lock().ok())
+            .and_then(|g| g.get(&sha).cloned());
+        if let Some(rep) = report {
+            let exported = render_html(Some(&rep), false);
+            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", exported.as_bytes())?;
+        } else {
+            write_response(
+                &mut stream,
+                "404 Not Found",
+                "application/json",
+                br#"{"error":"report not found in session"}"#,
+            )?;
+        }
+        return Ok(());
+    }
+
+    if method == "POST" && target == "/api/shutdown" {
+        write_response(&mut stream, "200 OK", "application/json", br#"{"status":"stopping"}"#)?;
+        if let Some((flag, addr)) = shutdown {
+            flag.store(true, Ordering::Release);
+            let _ = TcpStream::connect(addr);
+        }
+        return Ok(());
+    }
+
     if method == "POST" && target.starts_with("/api/analyze") {
         if content_length == 0 || content_length > MAX_UPLOAD_BYTES {
             write_response(
@@ -97,6 +152,11 @@ pub fn handle_connection(mut stream: TcpStream, index_html: &str) -> std::io::Re
         };
         match analyze_bytes(name, &body, &opts) {
             Ok(report) => {
+                if let Some(s) = &store {
+                    if let Ok(mut guard) = s.lock() {
+                        guard.insert(report.sha256.clone(), report.clone());
+                    }
+                }
                 let json = serde_json::to_vec(&report).unwrap_or_else(|_| b"{}".to_vec());
                 write_response(&mut stream, "200 OK", "application/json", &json)?;
             }
@@ -167,17 +227,38 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn launch_browser(url: &str) {
+fn launch_ui(url: &str, app_window: bool) {
     #[cfg(target_os = "windows")]
     {
+        if app_window {
+            let candidates = [
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            ];
+            let app_arg = format!("--app={url}");
+            for bin in candidates {
+                if std::path::Path::new(bin).is_file()
+                    && Command::new(bin)
+                        .args([app_arg.as_str(), "--window-size=1360,880"])
+                        .spawn()
+                        .is_ok()
+                {
+                    return;
+                }
+            }
+        }
         let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = app_window;
         let _ = Command::new("open").arg(url).spawn();
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
+        let _ = app_window;
         let _ = Command::new("xdg-open").arg(url).spawn();
     }
 }

@@ -8,9 +8,17 @@ use crate::pe::PeInfo;
 pub struct TriageReport {
     pub score: u8,
     pub verdict: String,
+    pub signatures: Vec<SignatureMatch>,
     pub capabilities: BTreeMap<String, Vec<String>>,
     pub api_graph: ApiGraph,
     pub findings: Vec<Finding>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SignatureMatch {
+    pub name: String,
+    pub kind: String,
+    pub evidence: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,10 +63,11 @@ const STANDARD_SECTIONS: &[&str] = &[
     ".bss", ".CRT", ".debug", ".00cfg", ".didat", "fothk", "_RDATA", "PAGE", "INIT",
 ];
 
-pub fn evaluate_triage(pe: &PeInfo) -> TriageReport {
+pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
     let mut score: u16 = 0;
     let mut findings = Vec::new();
     let mut capabilities: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let signatures = detect_signatures(pe, raw);
 
     for sec in &pe.sections {
         if sec.is_rwx {
@@ -310,6 +319,7 @@ pub fn evaluate_triage(pe: &PeInfo) -> TriageReport {
     TriageReport {
         score: clamped,
         verdict,
+        signatures,
         capabilities,
         api_graph: ApiGraph {
             dlls: graph_dlls,
@@ -318,6 +328,138 @@ pub fn evaluate_triage(pe: &PeInfo) -> TriageReport {
         },
         findings,
     }
+}
+
+fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
+    let mut out = Vec::new();
+    let sec_names: Vec<String> = pe.sections.iter().map(|s| s.name.to_ascii_lowercase()).collect();
+    let has_sec = |needle: &str| sec_names.iter().any(|s| s == needle || s.starts_with(needle));
+
+    if has_sec("upx") || has_sec(".upx") {
+        out.push(SignatureMatch {
+            name: "UPX".into(),
+            kind: "packer".into(),
+            evidence: "UPX section naming".into(),
+        });
+    }
+    if has_sec(".vmp") {
+        out.push(SignatureMatch {
+            name: "VMProtect".into(),
+            kind: "protector".into(),
+            evidence: ".vmp section table entry".into(),
+        });
+    }
+    if has_sec(".themida") || has_sec(".winlice") {
+        out.push(SignatureMatch {
+            name: "Themida / WinLicense".into(),
+            kind: "protector".into(),
+            evidence: "Themida/WinLicense section".into(),
+        });
+    }
+    if has_sec(".enigma") {
+        out.push(SignatureMatch {
+            name: "Enigma Protector".into(),
+            kind: "protector".into(),
+            evidence: ".enigma section".into(),
+        });
+    }
+    if has_sec(".aspack") || has_sec(".adata") {
+        out.push(SignatureMatch {
+            name: "ASPack".into(),
+            kind: "packer".into(),
+            evidence: "ASPack section".into(),
+        });
+    }
+    if has_sec(".mpress") {
+        out.push(SignatureMatch {
+            name: "MPRESS".into(),
+            kind: "packer".into(),
+            evidence: ".MPRESS section".into(),
+        });
+    }
+    if has_sec(".kwsec") || contains_bytes(raw, b"kiwi-shield") {
+        out.push(SignatureMatch {
+            name: "Kiwi Shield".into(),
+            kind: "protector".into(),
+            evidence: ".kwsec vault / anti-tamper signature".into(),
+        });
+    }
+    if pe.is_dotnet {
+        out.push(SignatureMatch {
+            name: ".NET / CLR".into(),
+            kind: "runtime".into(),
+            evidence: "Non-zero CLR Runtime Header directory".into(),
+        });
+    }
+    if has_sec(".gopclntab") || contains_bytes(raw, b"Go build ID:") {
+        out.push(SignatureMatch {
+            name: "Go".into(),
+            kind: "runtime".into(),
+            evidence: "Go build metadata / pclntab".into(),
+        });
+    }
+    if contains_bytes(raw, b"rustc") || contains_bytes(raw, b"rust_eh_personality") {
+        out.push(SignatureMatch {
+            name: "Rust".into(),
+            kind: "runtime".into(),
+            evidence: "Rust runtime / panic symbols".into(),
+        });
+    }
+    if contains_bytes(raw, b"pyi-windows-manifest-filename") || contains_bytes(raw, b"MEI\x0c\x0b\x0a\x0b\x0e") {
+        out.push(SignatureMatch {
+            name: "PyInstaller".into(),
+            kind: "packer".into(),
+            evidence: "PyInstaller MEI bootloader".into(),
+        });
+    }
+    if contains_bytes(raw, b"NullsoftInst") {
+        out.push(SignatureMatch {
+            name: "NSIS Installer".into(),
+            kind: "installer".into(),
+            evidence: "NullsoftInst payload marker".into(),
+        });
+    } else if contains_bytes(raw, b"Inno Setup Setup Data") {
+        out.push(SignatureMatch {
+            name: "Inno Setup".into(),
+            kind: "installer".into(),
+            evidence: "Inno Setup payload header".into(),
+        });
+    }
+
+    if let Some(rich) = &pe.rich_header {
+        let tool = rich
+            .entries
+            .iter()
+            .max_by_key(|e| e.count)
+            .map(|e| format!("{} (build {})", e.tool_name, e.build_id))
+            .unwrap_or_else(|| "Rich Header".into());
+        out.push(SignatureMatch {
+            name: "MSVC".into(),
+            kind: "compiler".into(),
+            evidence: tool,
+        });
+    } else if has_sec(".eh_frame")
+        || pe
+            .imports
+            .iter()
+            .any(|d| d.dll.to_ascii_lowercase().starts_with("libgcc") || d.dll.to_ascii_lowercase().starts_with("libstdc++"))
+    {
+        out.push(SignatureMatch {
+            name: "MinGW / GCC".into(),
+            kind: "compiler".into(),
+            evidence: ".eh_frame / libgcc runtime".into(),
+        });
+    }
+
+    out
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    let cap = haystack.len().min(8 * 1024 * 1024);
+    haystack[..cap].windows(needle.len()).any(|w| w == needle)
 }
 
 fn bucket_meta(id: &str) -> (&'static str, &'static str) {
