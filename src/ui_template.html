@@ -51,8 +51,8 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}
 .pill.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
 .pill.info{color:var(--info);border-color:color-mix(in srgb,var(--info) 40%,transparent)}
 .pill.purple{color:var(--purple);border-color:color-mix(in srgb,var(--purple) 40%,transparent)}
-.pill.click{cursor:pointer;transition:background .12s}
-.pill.click:hover{background:var(--card-h)}
+.pill.click{cursor:pointer;background:var(--elev);transition:background .12s,border-color .12s}
+.pill.click:hover{background:var(--card-h);border-color:var(--info)}
 .hashes{display:grid;gap:6px}
 .hash-row{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:11.5px;padding:6px 9px;border-radius:7px;background:var(--elev);border:1px solid var(--bd)}
 .hash-row .lbl{color:var(--ink3);width:66px;flex-shrink:0}
@@ -73,8 +73,8 @@ th{text-align:left;font-size:11px;font-weight:600;color:var(--ink3);padding:8px 
 td{padding:8px 10px;border-bottom:1px solid var(--bd);vertical-align:top}
 tr:last-child td{border-bottom:none}
 tr.clickable{cursor:pointer}tr.clickable:hover{background:var(--card-h)}
-.ent-bar-track{width:76px;height:6px;border-radius:999px;background:var(--elev);border:1px solid var(--bd);overflow:hidden;display:inline-block;vertical-align:middle;margin-left:6px}
-.ent-bar-fill{height:100%;border-radius:999px}
+.ent-bar-track{width:76px;height:6px;border-radius:999px;background:var(--elev);border:1px solid var(--bd);overflow:hidden;display:inline-flex;align-items:stretch;vertical-align:middle;margin-left:6px}
+.ent-bar-fill{display:block;height:100%;border-radius:999px}
 .hex-box{font-family:var(--mono);font-size:11.5px;line-height:1.65;background:var(--elev);border:1px solid var(--bd);border-radius:9px;padding:12px;overflow-x:auto;white-space:pre;margin-top:12px;color:var(--ink2)}
 .search{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--elev);font-size:12.5px;min-width:240px}
 .api-chip-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
