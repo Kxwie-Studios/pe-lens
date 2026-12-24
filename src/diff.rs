@@ -34,28 +34,18 @@ pub struct SectionDelta {
 }
 
 pub fn diff_reports(baseline: &AnalysisReport, candidate: &AnalysisReport) -> BinaryDiff {
-    let base_secs: BTreeMap<_, _> = baseline
-        .pe
-        .sections
-        .iter()
-        .map(|s| (s.name.as_str(), s))
-        .collect();
-    let cand_secs: BTreeMap<_, _> = candidate
-        .pe
-        .sections
-        .iter()
-        .map(|s| (s.name.as_str(), s))
-        .collect();
+    let base_secs = index_sections(&baseline.pe.sections);
+    let cand_secs = index_sections(&candidate.pe.sections);
 
     let added_sections: Vec<String> = cand_secs
         .keys()
         .filter(|k| !base_secs.contains_key(*k))
-        .map(|k| (*k).to_string())
+        .cloned()
         .collect();
     let removed_sections: Vec<String> = base_secs
         .keys()
         .filter(|k| !cand_secs.contains_key(*k))
-        .map(|k| (*k).to_string())
+        .cloned()
         .collect();
 
     let mut section_deltas = Vec::new();
@@ -63,7 +53,7 @@ pub fn diff_reports(baseline: &AnalysisReport, candidate: &AnalysisReport) -> Bi
         if let Some(bsec) = base_secs.get(name) {
             let delta = ((csec.entropy - bsec.entropy) * 1000.0).round() / 1000.0;
             section_deltas.push(SectionDelta {
-                name: (*name).to_string(),
+                name: name.clone(),
                 baseline_entropy: bsec.entropy,
                 candidate_entropy: csec.entropy,
                 entropy_delta: delta,
@@ -100,6 +90,22 @@ pub fn diff_reports(baseline: &AnalysisReport, candidate: &AnalysisReport) -> Bi
         added_capabilities,
         removed_capabilities,
     }
+}
+
+fn index_sections(sections: &[crate::pe::SectionInfo]) -> BTreeMap<String, &crate::pe::SectionInfo> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for s in sections {
+        let seen = counts.entry(s.name.as_str()).or_insert(0);
+        *seen += 1;
+        let key = if *seen == 1 {
+            s.name.clone()
+        } else {
+            format!("{}#{}", s.name, *seen)
+        };
+        out.insert(key, s);
+    }
+    out
 }
 
 fn collect_import_set(report: &AnalysisReport) -> BTreeSet<String> {

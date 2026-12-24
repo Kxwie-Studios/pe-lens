@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
@@ -6,12 +6,52 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use crate::entropy::encode_hex;
 use crate::html_ui::render_html;
+use crate::pe::{offset_to_rva, rva_to_offset_pe, section_for_offset};
 use crate::{analyze_bytes, AnalysisReport, AnalyzeOptions};
 
 const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
+const MAX_RAW_FILES: usize = 4;
+const MAX_RAW_TOTAL_BYTES: usize = 256 * 1024 * 1024;
 
-type ReportStore = Arc<Mutex<HashMap<String, AnalysisReport>>>;
+#[derive(Default)]
+pub struct SessionState {
+    reports: HashMap<String, AnalysisReport>,
+    raw_bytes: HashMap<String, Arc<Vec<u8>>>,
+    raw_order: VecDeque<String>,
+    raw_total: usize,
+}
+
+impl SessionState {
+    pub fn insert(&mut self, report: AnalysisReport, raw: Option<Vec<u8>>) {
+        let sha = report.sha256.clone();
+        self.reports.insert(sha.clone(), report);
+        if let Some(bytes) = raw {
+            if let Some(old) = self.raw_bytes.remove(&sha) {
+                self.raw_total = self.raw_total.saturating_sub(old.len());
+                self.raw_order.retain(|k| k != &sha);
+            }
+            let len = bytes.len();
+            while self.raw_order.len() >= MAX_RAW_FILES
+                || (self.raw_total.saturating_add(len) > MAX_RAW_TOTAL_BYTES && !self.raw_order.is_empty())
+            {
+                if let Some(evict) = self.raw_order.pop_front() {
+                    if let Some(removed) = self.raw_bytes.remove(&evict) {
+                        self.raw_total = self.raw_total.saturating_sub(removed.len());
+                    }
+                }
+            }
+            if len <= MAX_RAW_TOTAL_BYTES {
+                self.raw_total = self.raw_total.saturating_add(len);
+                self.raw_bytes.insert(sha.clone(), Arc::new(bytes));
+                self.raw_order.push_back(sha);
+            }
+        }
+    }
+}
+
+pub type SessionStore = Arc<Mutex<SessionState>>;
 
 pub fn serve_ui(
     initial: Option<AnalysisReport>,
@@ -19,14 +59,25 @@ pub fn serve_ui(
     open_browser: bool,
     app_window: bool,
 ) -> std::io::Result<()> {
+    serve_ui_with_bytes(initial.map(|r| (r, Vec::new())), port, open_browser, app_window)
+}
+
+pub fn serve_ui_with_bytes(
+    initial: Option<(AnalysisReport, Vec<u8>)>,
+    port: u16,
+    open_browser: bool,
+    app_window: bool,
+) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let addr = listener.local_addr()?;
     let url = format!("http://127.0.0.1:{}", addr.port());
-    let html = Arc::new(render_html(initial.as_ref(), true));
-    let store: ReportStore = Arc::new(Mutex::new(HashMap::new()));
-    if let Some(rep) = initial {
+    let initial_report = initial.as_ref().map(|(r, _)| r);
+    let html = Arc::new(render_html(initial_report, true));
+    let store: SessionStore = Arc::new(Mutex::new(SessionState::default()));
+    if let Some((rep, raw)) = initial {
         if let Ok(mut guard) = store.lock() {
-            guard.insert(rep.sha256.clone(), rep);
+            let opt_raw = if raw.is_empty() { None } else { Some(raw) };
+            guard.insert(rep, opt_raw);
         }
     }
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -60,10 +111,18 @@ pub fn handle_connection(stream: TcpStream, index_html: &str) -> std::io::Result
     handle_connection_internal(stream, index_html, None, None)
 }
 
+pub fn handle_connection_with_store(
+    stream: TcpStream,
+    index_html: &str,
+    store: SessionStore,
+) -> std::io::Result<()> {
+    handle_connection_internal(stream, index_html, Some(store), None)
+}
+
 fn handle_connection_internal(
     mut stream: TcpStream,
     index_html: &str,
-    store: Option<ReportStore>,
+    store: Option<SessionStore>,
     shutdown: Option<(Arc<AtomicBool>, SocketAddr)>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -103,12 +162,16 @@ fn handle_connection_internal(
         return Ok(());
     }
 
+    if method == "GET" && target.starts_with("/api/hex") {
+        return handle_hex_request(&mut stream, target, store.as_ref());
+    }
+
     if method == "GET" && target.starts_with("/api/export-html") {
         let sha = extract_query_param(target, "sha").unwrap_or_default();
         let report = store
             .as_ref()
             .and_then(|s| s.lock().ok())
-            .and_then(|g| g.get(&sha).cloned());
+            .and_then(|g| g.reports.get(&sha).cloned());
         if let Some(rep) = report {
             let exported = render_html(Some(&rep), false);
             write_response(&mut stream, "200 OK", "text/html; charset=utf-8", exported.as_bytes())?;
@@ -154,7 +217,7 @@ fn handle_connection_internal(
             Ok(report) => {
                 if let Some(s) = &store {
                     if let Ok(mut guard) = s.lock() {
-                        guard.insert(report.sha256.clone(), report.clone());
+                        guard.insert(report.clone(), Some(body));
                     }
                 }
                 let json = serde_json::to_vec(&report).unwrap_or_else(|_| b"{}".to_vec());
@@ -174,6 +237,90 @@ fn handle_connection_internal(
         "application/json",
         br#"{"error":"not found"}"#,
     )
+}
+
+fn handle_hex_request(
+    stream: &mut TcpStream,
+    target: &str,
+    store: Option<&SessionStore>,
+) -> std::io::Result<()> {
+    let sha = extract_query_param(target, "sha").unwrap_or_default();
+    let len = extract_query_param(target, "len")
+        .and_then(|s| parse_num(&s))
+        .unwrap_or(512)
+        .clamp(1, 4096);
+
+    let pair = store.and_then(|s| s.lock().ok()).and_then(|g| {
+        let rep = g.reports.get(&sha)?.clone();
+        let raw = g.raw_bytes.get(&sha).cloned()?;
+        Some((rep, raw))
+    });
+
+    let Some((rep, raw)) = pair else {
+        return write_response(
+            stream,
+            "404 Not Found",
+            "application/json",
+            br#"{"error":"raw binary bytes not cached for this sample"}"#,
+        );
+    };
+
+    let offset = if let Some(rva_str) = extract_query_param(target, "rva") {
+        let Some(rva_u64) = parse_num(&rva_str) else {
+            return write_response(
+                stream,
+                "400 Bad Request",
+                "application/json",
+                br#"{"error":"invalid rva"}"#,
+            );
+        };
+        let Ok(rva) = u32::try_from(rva_u64) else {
+            return write_response(
+                stream,
+                "400 Bad Request",
+                "application/json",
+                br#"{"error":"rva out of 32-bit range"}"#,
+            );
+        };
+        match rva_to_offset_pe(&rep.pe, rva) {
+            Some(o) => o,
+            None => {
+                return write_response(
+                    stream,
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"rva does not map to file bytes"}"#,
+                );
+            }
+        }
+    } else {
+        extract_query_param(target, "offset")
+            .and_then(|s| parse_num(&s))
+            .unwrap_or(0)
+    };
+
+    let start = offset.min(raw.len());
+    let end = start.saturating_add(len).min(raw.len());
+    let slice = &raw[start..end];
+    let resp = serde_json::json!({
+        "offset": start,
+        "rva": offset_to_rva(&rep.pe, start),
+        "len": slice.len(),
+        "file_size": raw.len(),
+        "section": section_for_offset(&rep.pe, start),
+        "hex": encode_hex(slice),
+    })
+    .to_string();
+    write_response(stream, "200 OK", "application/json", resp.as_bytes())
+}
+
+fn parse_num(raw: &str) -> Option<usize> {
+    let trimmed = raw.trim();
+    if let Some(hex_str) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+        usize::from_str_radix(hex_str, 16).ok()
+    } else {
+        trimmed.parse::<usize>().ok()
+    }
 }
 
 fn write_response(

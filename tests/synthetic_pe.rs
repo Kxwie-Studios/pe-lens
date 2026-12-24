@@ -1,12 +1,14 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use pe_lens::diff::diff_reports;
-use pe_lens::entropy::md5_hex;
+use pe_lens::disasm::disassemble_entry;
+use pe_lens::entropy::{byte_histogram, md5_hex};
 use pe_lens::html_ui::render_html;
-use pe_lens::report::format_text;
-use pe_lens::server::handle_connection;
+use pe_lens::report::format_text_extended;
+use pe_lens::server::{handle_connection_with_store, SessionState};
 use pe_lens::{analyze_bytes, AnalyzeOptions};
 
 struct PeFixture {
@@ -171,8 +173,94 @@ fn parses_clean_pe_rich_header_imphash_and_api_graph() {
     assert!(html.contains("Utc1900_C_LTCG"));
     assert!(html.contains(env!("CARGO_PKG_VERSION")));
 
-    let text = format_text(&report, true, true, true);
+    let text = format_text_extended(&report, true, true, true, true);
     assert!(text.contains("Entropy Profile"));
+    assert!(report.yara_rule.contains("rule pe_lens_clean_exe"));
+    assert!(report.yara_rule.contains("pe.imphash()"));
+}
+
+#[test]
+fn disassembles_x64_entrypoint_detects_crypto_and_serves_live_hex() {
+    let mut payload = vec![0x90u8; 512];
+    let prologue: &[u8] = &[
+        0xf3, 0x0f, 0x1e, 0xfa,
+        0x48, 0x83, 0xec, 0x28,
+        0x65, 0x48, 0x8b, 0x04, 0x25, 0x60, 0x00, 0x00, 0x00,
+        0xe8, 0x10, 0x00, 0x00, 0x00,
+        0x0f, 0x05,
+        0x48, 0x83, 0xc4, 0x28,
+        0xc3,
+    ];
+    payload[..prologue.len()].copy_from_slice(prologue);
+    payload[0x80..0x90].copy_from_slice(b"expand 32-byte k");
+    payload[0xa0..0xb0].copy_from_slice(&[
+        0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5,
+        0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+    ]);
+
+    let raw = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: payload,
+        with_rich: true,
+        with_tls: false,
+        with_imports: true,
+        overlay: Vec::new(),
+    });
+
+    let report = analyze_bytes("re_sample.exe", &raw, &AnalyzeOptions::default()).unwrap();
+    assert!(report.pe.entry_disasm.iter().any(|i| i.mnemonic == "endbr64"));
+    assert!(report.pe.entry_disasm.iter().any(|i| i.mnemonic == "sub" && i.operands.contains("rsp")));
+    assert!(report.pe.entry_disasm.iter().any(|i| i.mnemonic == "syscall"));
+    assert!(report.pe.entry_disasm.iter().any(|i| i.note.as_deref() == Some("PEB access")));
+
+    assert!(report.crypto_constants.iter().any(|c| c.algorithm == "AES"));
+    assert!(report.crypto_constants.iter().any(|c| c.algorithm.contains("ChaCha20")));
+    assert_eq!(report.byte_histogram.bins.len(), 256);
+
+    let dis32 = disassemble_entry(&[0x60, 0x64, 0xa1, 0x30, 0x00, 0x00, 0x00, 0xc3], 0x1000, 0x0040_0000, false, 8);
+    assert!(dis32.iter().any(|i| i.mnemonic == "pushad"));
+
+    let uniform: Vec<u8> = (0..=255).cycle().take(4096).collect();
+    let hist = byte_histogram(&uniform);
+    assert!(hist.chi_square < 0.01);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let index = render_html(None, true);
+    let store = Arc::new(Mutex::new(SessionState::default()));
+    let store_srv = Arc::clone(&store);
+
+    let handle = thread::spawn(move || {
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().unwrap();
+            handle_connection_with_store(stream, &index, Arc::clone(&store_srv)).unwrap();
+        }
+    });
+
+    let mut client = TcpStream::connect(addr).unwrap();
+    let req = format!(
+        "POST /api/analyze?name=re.exe HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+        raw.len()
+    );
+    client.write_all(req.as_bytes()).unwrap();
+    client.write_all(&raw).unwrap();
+    let mut resp = String::new();
+    client.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 200 OK"));
+
+    let mut client2 = TcpStream::connect(addr).unwrap();
+    let req2 = format!(
+        "GET /api/hex?sha={}&offset=0x0&len=64 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        report.sha256
+    );
+    client2.write_all(req2.as_bytes()).unwrap();
+    let mut resp2 = String::new();
+    client2.read_to_string(&mut resp2).unwrap();
+    assert!(resp2.starts_with("HTTP/1.1 200 OK"));
+    assert!(resp2.contains("\"hex\":\"4d5a"));
+    assert!(resp2.contains("\"section\":\"headers\""));
+    handle.join().unwrap();
 }
 
 #[test]
@@ -231,11 +319,12 @@ fn local_http_gui_server_serves_index_and_analyzes_uploaded_pe() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let index = render_html(None, true);
+    let store = Arc::new(Mutex::new(SessionState::default()));
 
     let handle = thread::spawn(move || {
         for _ in 0..2 {
             let (stream, _) = listener.accept().unwrap();
-            handle_connection(stream, &index).unwrap();
+            handle_connection_with_store(stream, &index, Arc::clone(&store)).unwrap();
         }
     });
 
@@ -287,5 +376,8 @@ fn analyzes_real_windows_system_binary() {
         assert!(report.pe.total_imports > 0);
         assert!(report.pe.imphash.is_some());
         assert!(!report.entropy_profile.is_empty());
+        assert!(!report.pe.entry_disasm.is_empty());
+        assert!(report.pe.checksum_valid || report.pe.checksum_stored == 0);
+        assert!(report.pe.resources.is_some());
     }
 }

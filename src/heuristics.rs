@@ -60,7 +60,9 @@ pub struct Finding {
 
 const STANDARD_SECTIONS: &[&str] = &[
     ".text", ".rdata", ".data", ".pdata", ".xdata", ".rsrc", ".reloc", ".idata", ".edata", ".tls",
-    ".bss", ".CRT", ".debug", ".00cfg", ".didat", "fothk", "_RDATA", "PAGE", "INIT",
+    ".bss", ".CRT", ".debug", ".00cfg", ".didat", ".didata", ".mrdata", ".gfids", ".giats",
+    ".gljmp", ".eh_frame", ".sdata", ".srdata", ".arch", ".rodata", "fothk", "_RDATA", "PAGE",
+    "INIT",
 ];
 
 pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
@@ -125,6 +127,23 @@ pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
                     sec.name, sec.virtual_size
                 ),
             });
+        } else if sec.raw_size > 0
+            && sec.is_executable
+            && sec.virtual_size >= 65536
+            && sec.virtual_size > sec.raw_size.saturating_mul(10)
+        {
+            score += 10;
+            findings.push(Finding {
+                severity: "medium".into(),
+                id: "virtual-size-expansion".into(),
+                detail: format!(
+                    "Executable section '{}' expands {}x in memory (raw={}B, virtual={}B)",
+                    sec.name,
+                    sec.virtual_size / sec.raw_size.max(1),
+                    sec.raw_size,
+                    sec.virtual_size
+                ),
+            });
         }
 
         if !STANDARD_SECTIONS.iter().any(|&std_name| std_name == sec.name) {
@@ -176,7 +195,7 @@ pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
         });
     }
 
-    if !pe.is_dll && (pe.total_imports + pe.total_delay_imports) <= 5 {
+    if !pe.is_dll && !pe.is_dotnet && (pe.total_imports + pe.total_delay_imports) <= 5 {
         score += 14;
         findings.push(Finding {
             severity: "medium".into(),
@@ -189,13 +208,28 @@ pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
     }
 
     if let Some(ov) = &pe.overlay {
-        if ov.size >= 1024 && ov.entropy >= 6.8 {
+        let loc_note = if ov.location == "pre-authenticode" {
+            " hidden before Authenticode signature"
+        } else {
+            " past image end"
+        };
+        if ov.location == "pre-authenticode" && ov.size >= 512 {
+            score += 14;
+            findings.push(Finding {
+                severity: "high".into(),
+                id: "pre-authenticode-overlay".into(),
+                detail: format!(
+                    "Hidden pre-Authenticode gap of {} bytes (entropy {:.2}) at offset 0x{:x}",
+                    ov.size, ov.entropy, ov.offset
+                ),
+            });
+        } else if ov.size >= 1024 && ov.entropy >= 6.8 {
             score += 12;
             findings.push(Finding {
                 severity: "medium".into(),
                 id: "high-entropy-overlay".into(),
                 detail: format!(
-                    "High-entropy PE overlay ({} bytes, entropy {:.2}) past image end",
+                    "High-entropy PE overlay ({} bytes, entropy {:.2}){loc_note}",
                     ov.size, ov.entropy
                 ),
             });
@@ -207,6 +241,57 @@ pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
                     "Appended overlay of {} bytes (entropy {:.2}) at offset 0x{:x}",
                     ov.size, ov.entropy, ov.offset
                 ),
+            });
+        }
+    }
+
+    if pe.checksum_stored != 0 && !pe.checksum_valid {
+        score += 3;
+        findings.push(Finding {
+            severity: "low".into(),
+            id: "invalid-pe-checksum".into(),
+            detail: format!(
+                "Optional header CheckSum 0x{:08x} does not match computed 0x{:08x}",
+                pe.checksum_stored, pe.checksum_computed
+            ),
+        });
+    }
+
+    if let Some(rich) = &pe.rich_header {
+        if !rich.checksum_valid {
+            score += 6;
+            findings.push(Finding {
+                severity: "low".into(),
+                id: "rich-checksum-mismatch".into(),
+                detail: format!(
+                    "Rich header XOR key 0x{:08x} fails Rol32 checksum validation (possible tampering)",
+                    rich.xor_key
+                ),
+            });
+        }
+    }
+
+    if !pe.is_repro && pe.timestamp == 0 {
+        findings.push(Finding {
+            severity: "info".into(),
+            id: "zero-timestamp".into(),
+            detail: "COFF TimeDateStamp is zero (stripped or synthetic build)".into(),
+        });
+    } else if !pe.is_repro && pe.timestamp > 0x7800_0000 {
+        score += 4;
+        findings.push(Finding {
+            severity: "low".into(),
+            id: "anomalous-timestamp".into(),
+            detail: format!("Future/anomalous COFF timestamp ({})", pe.timestamp_utc),
+        });
+    }
+
+    if let Some(res) = &pe.resources {
+        if res.uac_level.as_deref() == Some("requireAdministrator") {
+            findings.push(Finding {
+                severity: "info".into(),
+                id: "uac-require-admin".into(),
+                detail: "Embedded manifest requests requireAdministrator UAC elevation".into(),
             });
         }
     }
@@ -223,7 +308,7 @@ pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
         });
     }
 
-    let mut graph_dlls = Vec::new();
+    let mut dll_map: BTreeMap<String, ApiGraphDll> = BTreeMap::new();
     let mut link_map: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
 
     for (dll, delay_loaded) in pe
@@ -232,28 +317,35 @@ pub fn evaluate_triage(pe: &PeInfo, raw: &[u8]) -> TriageReport {
         .map(|d| (d, false))
         .chain(pe.delay_imports.iter().map(|d| (d, true)))
     {
-        let mut tagged = 0usize;
+        let key = dll.dll.to_ascii_lowercase();
+        let entry_dll = dll_map.entry(key).or_insert_with(|| ApiGraphDll {
+            name: dll.dll.clone(),
+            import_count: 0,
+            tagged_count: 0,
+            delay_loaded,
+        });
+        entry_dll.import_count += dll.functions.len();
+        if !delay_loaded {
+            entry_dll.delay_loaded = false;
+        }
+        let canonical_name = entry_dll.name.clone();
+
         for func in &dll.functions {
             if let Some(bucket) = classify_api(func) {
-                tagged += 1;
+                entry_dll.tagged_count += 1;
                 let entry = capabilities.entry(bucket.to_string()).or_default();
-                let tag = format!("{}!{}", dll.dll, func);
+                let tag = format!("{canonical_name}!{func}");
                 if !entry.contains(&tag) {
                     entry.push(tag);
                 }
                 link_map
-                    .entry((dll.dll.clone(), bucket.to_string()))
+                    .entry((canonical_name.clone(), bucket.to_string()))
                     .or_default()
                     .insert(func.clone());
             }
         }
-        graph_dlls.push(ApiGraphDll {
-            name: dll.dll.clone(),
-            import_count: dll.functions.len(),
-            tagged_count: tagged,
-            delay_loaded,
-        });
     }
+    let graph_dlls: Vec<ApiGraphDll> = dll_map.into_values().collect();
 
     if let Some(ad) = capabilities.get("anti_debug") {
         let non_crt = ad.iter().any(|api| {
@@ -458,14 +550,22 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || haystack.len() < needle.len() {
         return false;
     }
-    let cap = haystack.len().min(8 * 1024 * 1024);
-    haystack[..cap].windows(needle.len()).any(|w| w == needle)
+    let head_cap = haystack.len().min(8 * 1024 * 1024);
+    if haystack[..head_cap].windows(needle.len()).any(|w| w == needle) {
+        return true;
+    }
+    if haystack.len() > head_cap {
+        let tail_start = haystack.len().saturating_sub(4 * 1024 * 1024).max(head_cap.saturating_sub(needle.len()));
+        return haystack[tail_start..].windows(needle.len()).any(|w| w == needle);
+    }
+    false
 }
 
 fn bucket_meta(id: &str) -> (&'static str, &'static str) {
     match id {
         "process_injection" => ("Process Injection", "high"),
         "evasion_hooks" => ("Evasion & Hooks", "high"),
+        "privilege_creds" => ("Privilege & Creds", "high"),
         "anti_debug" => ("Anti-Debug", "medium"),
         "memory_protection" => ("Memory Protection", "medium"),
         "dynamic_resolution" => ("Dynamic Resolution", "medium"),
@@ -497,6 +597,7 @@ fn classify_api(func: &str) -> Option<&'static str> {
     if matches!(
         name,
         "virtualallocex"
+            | "ntallocatevirtualmemory"
             | "writeprocessmemory"
             | "createremotethread"
             | "createremotethreadex"
@@ -504,8 +605,27 @@ fn classify_api(func: &str) -> Option<&'static str> {
             | "queueuserapc"
             | "setthreadcontext"
             | "ntwritevirtualmemory"
+            | "createtoolhelp32snapshot"
+            | "process32firstw"
     ) {
         return Some("process_injection");
+    }
+
+    if matches!(
+        name,
+        "openprocess"
+            | "ntopenprocess"
+            | "openprocesstoken"
+            | "adjusttokenprivileges"
+            | "lookupprivilegevaluew"
+            | "lookupprivilegevaluea"
+            | "minidumpwritedump"
+            | "lsaretrieveprivatedata"
+            | "credenumeratew"
+            | "credenumeratea"
+            | "samconnect"
+    ) {
+        return Some("privilege_creds");
     }
 
     if matches!(
@@ -528,6 +648,7 @@ fn classify_api(func: &str) -> Option<&'static str> {
             | "virtualalloc"
             | "virtuallock"
             | "ntprotectvirtualmemory"
+            | "rtlmovememory"
     ) {
         return Some("memory_protection");
     }
@@ -535,6 +656,9 @@ fn classify_api(func: &str) -> Option<&'static str> {
     if matches!(
         name,
         "etweventwrite"
+            | "nttraceevent"
+            | "amsiscanbuffer"
+            | "amsiinitialize"
             | "queryalltracesw"
             | "ntquerysysteminformation"
             | "setwindowshookexa"

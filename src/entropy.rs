@@ -34,6 +34,63 @@ pub struct EntropySample {
     pub section: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ByteHistogram {
+    pub bins: Vec<u64>,
+    pub null_pct: f64,
+    pub ascii_pct: f64,
+    pub high_pct: f64,
+    pub chi_square: f64,
+}
+
+pub fn byte_histogram(data: &[u8]) -> ByteHistogram {
+    let mut bins = vec![0u64; 256];
+    for &b in data {
+        bins[b as usize] += 1;
+    }
+    if data.is_empty() {
+        return ByteHistogram {
+            bins,
+            null_pct: 0.0,
+            ascii_pct: 0.0,
+            high_pct: 0.0,
+            chi_square: 0.0,
+        };
+    }
+    let len = data.len() as f64;
+    let null_count = bins[0] as f64;
+    let ascii_count: u64 = bins[0x20..=0x7e].iter().sum();
+    let high_count: u64 = bins[0x80..=0xff].iter().sum();
+    let expected = len / 256.0;
+    let mut chi = 0.0f64;
+    for &c in &bins {
+        let diff = (c as f64) - expected;
+        chi += (diff * diff) / expected;
+    }
+    ByteHistogram {
+        bins,
+        null_pct: ((null_count / len) * 10000.0).round() / 100.0,
+        ascii_pct: (((ascii_count as f64) / len) * 10000.0).round() / 100.0,
+        high_pct: (((high_count as f64) / len) * 10000.0).round() / 100.0,
+        chi_square: (chi * 100.0).round() / 100.0,
+    }
+}
+
+fn entropy_from_counts(counts: &[u64; 256], total: usize) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    let len = total as f64;
+    let mut entropy = 0.0;
+    for &c in counts {
+        if c > 0 {
+            let p = (c as f64) / len;
+            entropy -= p * p.log2();
+        }
+    }
+    (entropy * 1000.0).round() / 1000.0
+}
+
 pub fn shannon_entropy(data: &[u8]) -> f64 {
     if data.is_empty() {
         return 0.0;
@@ -42,15 +99,7 @@ pub fn shannon_entropy(data: &[u8]) -> f64 {
     for &b in data {
         counts[b as usize] += 1;
     }
-    let len = data.len() as f64;
-    let mut entropy = 0.0;
-    for &c in &counts {
-        if c > 0 {
-            let p = (c as f64) / len;
-            entropy -= p * p.log2();
-        }
-    }
-    (entropy * 1000.0).round() / 1000.0
+    entropy_from_counts(&counts, data.len())
 }
 
 pub fn peak_window_entropy(data: &[u8], window: usize, step: usize) -> f64 {
@@ -61,17 +110,34 @@ pub fn peak_window_entropy(data: &[u8], window: usize, step: usize) -> f64 {
         return shannon_entropy(data);
     }
     let stride = step.max(1);
-    let mut peak = 0.0f64;
+    let mut counts = [0u64; 256];
+    for &b in &data[..window] {
+        counts[b as usize] += 1;
+    }
+    let mut peak = entropy_from_counts(&counts, window);
     let mut offset = 0usize;
-    while offset + window <= data.len() {
-        let e = shannon_entropy(&data[offset..offset + window]);
+    while offset + stride + window <= data.len() {
+        if stride >= window {
+            counts.fill(0);
+            for &b in &data[offset + stride..offset + stride + window] {
+                counts[b as usize] += 1;
+            }
+        } else {
+            for &b in &data[offset..offset + stride] {
+                counts[b as usize] -= 1;
+            }
+            for &b in &data[offset + window..offset + window + stride] {
+                counts[b as usize] += 1;
+            }
+        }
+        offset += stride;
+        let e = entropy_from_counts(&counts, window);
         if e > peak {
             peak = e;
         }
-        offset += stride;
     }
     let tail_start = data.len() - window;
-    if tail_start > 0 {
+    if tail_start > offset {
         let tail = shannon_entropy(&data[tail_start..]);
         if tail > peak {
             peak = tail;

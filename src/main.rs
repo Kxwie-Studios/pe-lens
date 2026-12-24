@@ -6,14 +6,14 @@ use std::process;
 
 use pe_lens::diff::diff_reports;
 use pe_lens::html_ui::render_html;
-use pe_lens::report::{format_diff_text, format_text};
-use pe_lens::server::serve_ui;
-use pe_lens::{analyze_file, AnalyzeOptions};
+use pe_lens::report::{format_diff_text, format_text_extended};
+use pe_lens::server::serve_ui_with_bytes;
+use pe_lens::{analyze_file, analyze_file_with_bytes, AnalyzeOptions};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        if let Err(err) = serve_ui(None, 0, true, true) {
+        if let Err(err) = serve_ui_with_bytes(None, 0, true, true) {
             eprintln!("error: failed to launch GUI workstation: {err}");
             process::exit(1);
         }
@@ -40,6 +40,7 @@ fn main() {
 
     let mut target: Option<String> = None;
     let mut json = false;
+    let mut yara_only = false;
     let mut html_out: Option<String> = None;
     let mut launch_ui = false;
     let mut browser_tab = false;
@@ -48,15 +49,18 @@ fn main() {
     let mut show_imports = false;
     let mut show_strings = false;
     let mut show_graph = false;
+    let mut show_disasm = false;
     let mut min_str = 5usize;
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json = true,
+            "--yara" => yara_only = true,
             "--imports" => show_imports = true,
             "--strings" => show_strings = true,
             "--graph" => show_graph = true,
+            "--disasm" => show_disasm = true,
             "--ui" => launch_ui = true,
             "--browser" => browser_tab = true,
             "--no-open" => no_open = true,
@@ -99,7 +103,7 @@ fn main() {
 
     let Some(path) = target else {
         if launch_ui {
-            if let Err(err) = serve_ui(None, port, !no_open, !browser_tab) {
+            if let Err(err) = serve_ui_with_bytes(None, port, !no_open, !browser_tab) {
                 eprintln!("error: failed to launch GUI server: {err}");
                 process::exit(1);
             }
@@ -114,7 +118,7 @@ fn main() {
         include_string_sample: show_strings || launch_ui || html_out.is_some(),
     };
 
-    let report = match analyze_file(&path, &options) {
+    let (report, raw_bytes) = match analyze_file_with_bytes(&path, &options) {
         Ok(r) => r,
         Err(err) => {
             eprintln!("error: {err}");
@@ -129,16 +133,21 @@ fn main() {
             process::exit(1);
         }
         println!("Wrote interactive HTML report to {out_path}");
-        if !launch_ui && !json {
+        if !launch_ui && !json && !yara_only {
             return;
         }
     }
 
     if launch_ui {
-        if let Err(err) = serve_ui(Some(report), port, !no_open, !browser_tab) {
+        if let Err(err) = serve_ui_with_bytes(Some((report, raw_bytes)), port, !no_open, !browser_tab) {
             eprintln!("error: failed to launch GUI server: {err}");
             process::exit(1);
         }
+        return;
+    }
+
+    if yara_only {
+        print!("{}", report.yara_rule);
         return;
     }
 
@@ -151,7 +160,10 @@ fn main() {
             }
         }
     } else {
-        print!("{}", format_text(&report, show_imports, show_strings, show_graph));
+        print!(
+            "{}",
+            format_text_extended(&report, show_imports, show_strings, show_graph, show_disasm)
+        );
     }
 }
 
@@ -183,7 +195,7 @@ fn run_ui_command(args: &[String]) {
             min_string_len: 5,
             include_string_sample: true,
         };
-        match analyze_file(&path, &opts) {
+        match analyze_file_with_bytes(&path, &opts) {
             Ok(r) => r,
             Err(err) => {
                 eprintln!("error: {err}");
@@ -192,7 +204,7 @@ fn run_ui_command(args: &[String]) {
         }
     });
 
-    if let Err(err) = serve_ui(initial, port, !no_open, !browser_tab) {
+    if let Err(err) = serve_ui_with_bytes(initial, port, !no_open, !browser_tab) {
         eprintln!("error: failed to launch GUI server: {err}");
         process::exit(1);
     }
@@ -250,7 +262,7 @@ fn parse_port(val: Option<&String>) -> u16 {
 
 fn print_usage() {
     println!(
-        "pe-lens {} - PE32+ binary & obfuscation analyzer\n\n\
+        "pe-lens {} - PE32+ binary & reverse-engineering workstation\n\n\
          USAGE:\n    \
          pe-lens                           Launch visual GUI workstation (default on double-click)\n    \
          pe-lens <file> [OPTIONS]\n    \
@@ -261,6 +273,8 @@ fn print_usage() {
          --browser         Open GUI in a regular browser tab instead of standalone app window\n    \
          --html <file>     Export standalone offline interactive HTML report\n    \
          --graph           Show Unicode entropy sparkline and section bars in CLI\n    \
+         --disasm          Show EntryPoint x86/x86_64 disassembly in CLI\n    \
+         --yara            Emit ready-to-use YARA rule to stdout\n    \
          --json            Output structured JSON report\n    \
          --imports         Include full imported & delay-loaded symbol lists\n    \
          --strings         Include extracted string sample and indicators\n    \

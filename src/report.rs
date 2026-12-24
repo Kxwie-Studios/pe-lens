@@ -10,14 +10,30 @@ pub fn format_text(
     show_strings: bool,
     show_graph: bool,
 ) -> String {
+    format_text_extended(report, show_imports, show_strings, show_graph, false)
+}
+
+pub fn format_text_extended(
+    report: &AnalysisReport,
+    show_imports: bool,
+    show_strings: bool,
+    show_graph: bool,
+    show_disasm: bool,
+) -> String {
     let mut out = String::new();
     let pe = &report.pe;
 
     let _ = writeln!(out, "pe-lens // {}", report.target);
     let _ = writeln!(
         out,
-        "format={}  arch={}  subsystem={}  dll={}  size={}B",
-        pe.format, pe.machine, pe.subsystem, pe.is_dll, report.file_size
+        "format={}  arch={}  subsystem={}  dll={}  size={}B  built={}{}",
+        pe.format,
+        pe.machine,
+        pe.subsystem,
+        pe.is_dll,
+        report.file_size,
+        pe.timestamp_utc,
+        if pe.is_repro { " [REPRO]" } else { "" }
     );
     let _ = writeln!(out, "sha256={}", report.sha256);
     let _ = writeln!(out, "blake3={}", report.blake3);
@@ -26,13 +42,23 @@ pub fn format_text(
     }
     let _ = writeln!(
         out,
-        "entry=0x{:x} ({})  image_base=0x{:x}  mitigations=[ASLR:{} DEP:{} CFG:{}]",
+        "entry=0x{:x} ({})  image_base=0x{:x}  checksum=0x{:08x} ({})  mitigations=[ASLR:{} DEP:{} CFG:{} CET:{} GS:{}]",
         pe.entry_point_rva,
         pe.entry_section.as_deref().unwrap_or("unmapped"),
         pe.image_base,
+        pe.checksum_stored,
+        if pe.checksum_stored == 0 {
+            "none"
+        } else if pe.checksum_valid {
+            "valid"
+        } else {
+            "mismatch"
+        },
         yes_no(pe.mitigations.aslr),
         yes_no(pe.mitigations.dep),
         yes_no(pe.mitigations.cfg),
+        yes_no(pe.mitigations.cet_compat),
+        yes_no(pe.mitigations.gs_cookie),
     );
     if let Some(pdb) = &pe.pdb_path {
         let _ = writeln!(out, "pdb={pdb}");
@@ -40,9 +66,10 @@ pub fn format_text(
     if let Some(rich) = &pe.rich_header {
         let _ = writeln!(
             out,
-            "rich_header=entries:{}  xor=0x{:08x}  blake3={}",
+            "rich_header=entries:{}  xor=0x{:08x}  valid={}  blake3={}",
             rich.entries.len(),
             rich.xor_key,
+            rich.checksum_valid,
             &rich.hash_blake3[..16]
         );
     }
@@ -55,17 +82,32 @@ pub fn format_text(
             .collect();
         let _ = writeln!(out, "signatures={}", sigs.join(", "));
     }
+    if let Some(res) = &pe.resources {
+        if let Some(vi) = &res.version_info {
+            let prod = vi.product_name.as_deref().unwrap_or("-");
+            let ver = vi.file_version.as_deref().unwrap_or("-");
+            let co = vi.company_name.as_deref().unwrap_or("-");
+            let _ = writeln!(
+                out,
+                "version_info=product:\"{prod}\"  version:\"{ver}\"  company:\"{co}\"  uac={}",
+                res.uac_level.as_deref().unwrap_or("none")
+            );
+        }
+    }
     let _ = writeln!(
         out,
-        "triage={}/100 ({})  imports={} ({} DLLs, {} delay)  exports={}  relocs={}  tls={}",
+        "triage={}/100 ({})  imports={} ({} DLLs, {} delay)  exports={} ({} fwd)  relocs={}  tls={}  crypto_hits={}  chi2={:.1}",
         report.triage.score,
         report.triage.verdict,
         pe.total_imports,
         pe.imports.len(),
         pe.total_delay_imports,
         pe.exports.total_exports,
+        pe.exports.forwarded_count,
         pe.relocations.entries,
-        pe.tls_callbacks.len()
+        pe.tls_callbacks.len(),
+        report.crypto_constants.len(),
+        report.byte_histogram.chi_square
     );
 
     if show_graph && !report.entropy_profile.is_empty() {
@@ -104,6 +146,33 @@ pub fn format_text(
             s.entropy,
             s.peak_entropy
         );
+    }
+
+    if show_disasm && !pe.entry_disasm.is_empty() {
+        let _ = writeln!(out, "\nEntryPoint Disassembly ({} instructions)", pe.entry_disasm.len());
+        for insn in &pe.entry_disasm {
+            let note = insn
+                .note
+                .as_deref()
+                .map(|n| format!("  ; {n}"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "  0x{:016x}  {:<22} {:<8} {}{}",
+                insn.va, insn.bytes_hex, insn.mnemonic, insn.operands, note
+            );
+        }
+    }
+
+    if !report.crypto_constants.is_empty() {
+        let _ = writeln!(out, "\nCrypto Constants");
+        for hit in &report.crypto_constants {
+            let _ = writeln!(
+                out,
+                "  {:<18} {:<28} off=0x{:x} ({})",
+                hit.algorithm, hit.constant, hit.offset, hit.section
+            );
+        }
     }
 
     if !report.triage.findings.is_empty() {
@@ -149,7 +218,11 @@ pub fn format_text(
             report.strings.ascii_count, report.strings.utf16_count
         );
         for ind in &report.strings.indicators {
-            let _ = writeln!(out, "  [{}] {}", ind.kind, ind.value);
+            let _ = writeln!(
+                out,
+                "  [{}] (0x{:x} {}) {}",
+                ind.kind, ind.offset, ind.section, ind.value
+            );
         }
         for s in &report.strings.sample {
             let _ = writeln!(out, "  {s}");

@@ -1,10 +1,10 @@
 [package]
 name = "pe-lens"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"
-description = "PE32+ binary & obfuscation analyzer in Rust with interactive web GUI, entropy curves, API capability graphs, binary diffing, Rich header decoding, and JSON/HTML reports."
+description = "PE32+ binary & reverse-engineering workstation in Rust with interactive web GUI, EntryPoint disassembly, crypto constant scanning, entropy/chi-square analysis, resources/manifest parsing, YARA generation, and binary diffing."
 repository = "https://github.com/Kxwie-Studios/pe-lens"
 
 [[bin]]

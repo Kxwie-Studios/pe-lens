@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+pub mod crypto;
 pub mod diff;
+pub mod disasm;
 pub mod entropy;
 pub mod heuristics;
 pub mod html_ui;
@@ -8,16 +10,19 @@ pub mod pe;
 pub mod report;
 pub mod server;
 pub mod strings;
+pub mod yara;
 
 use std::fs;
 use std::path::Path;
 
 use serde::Serialize;
 
-use crate::entropy::{blake3_hex, entropy_profile, sha256_hex, EntropySample};
+use crate::crypto::{scan_crypto_constants, CryptoFinding};
+use crate::entropy::{blake3_hex, byte_histogram, entropy_profile, sha256_hex, ByteHistogram, EntropySample};
 use crate::heuristics::{evaluate_triage, TriageReport};
 use crate::pe::{parse_pe, section_for_offset, PeError, PeInfo};
-use crate::strings::{extract_strings, StringTriage};
+use crate::strings::{extract_strings_with_sections, StringTriage};
+use crate::yara::generate_yara;
 
 #[derive(Debug, Clone)]
 pub struct AnalyzeOptions {
@@ -43,7 +48,10 @@ pub struct AnalysisReport {
     pub pe: PeInfo,
     pub triage: TriageReport,
     pub entropy_profile: Vec<EntropySample>,
+    pub byte_histogram: ByteHistogram,
+    pub crypto_constants: Vec<CryptoFinding>,
     pub strings: StringTriage,
+    pub yara_rule: String,
 }
 
 #[derive(Debug)]
@@ -83,8 +91,15 @@ pub fn analyze_bytes(
     let pe = parse_pe(data)?;
     let triage = evaluate_triage(&pe, data);
     let profile = entropy_profile(data, 160, |off| section_for_offset(&pe, off));
-    let strings = extract_strings(data, options.min_string_len, options.include_string_sample);
-    Ok(AnalysisReport {
+    let histogram = byte_histogram(data);
+    let crypto_constants = scan_crypto_constants(data, &pe);
+    let strings = extract_strings_with_sections(
+        data,
+        options.min_string_len,
+        options.include_string_sample,
+        |off| section_for_offset(&pe, off),
+    );
+    let mut report = AnalysisReport {
         target: target.into(),
         file_size: data.len(),
         sha256: sha256_hex(data),
@@ -92,16 +107,29 @@ pub fn analyze_bytes(
         pe,
         triage,
         entropy_profile: profile,
+        byte_histogram: histogram,
+        crypto_constants,
         strings,
-    })
+        yara_rule: String::new(),
+    };
+    report.yara_rule = generate_yara(&report);
+    Ok(report)
 }
 
 pub fn analyze_file(
     path: impl AsRef<Path>,
     options: &AnalyzeOptions,
 ) -> Result<AnalysisReport, AnalyzeError> {
+    let (report, _) = analyze_file_with_bytes(path, options)?;
+    Ok(report)
+}
+
+pub fn analyze_file_with_bytes(
+    path: impl AsRef<Path>,
+    options: &AnalyzeOptions,
+) -> Result<(AnalysisReport, Vec<u8>), AnalyzeError> {
     let path_ref = path.as_ref();
     let bytes = fs::read(path_ref)?;
     let report = analyze_bytes(path_ref.display().to_string(), &bytes, options)?;
-    Ok(report)
+    Ok((report, bytes))
 }

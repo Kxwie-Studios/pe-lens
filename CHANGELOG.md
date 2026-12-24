@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.2.0
+
+### Added
+- **Pure-Rust EntryPoint Disassembler (`src/disasm.rs`, `--disasm`)**: zero-unsafe x86/x86_64 decoder inspecting the first 32 EntryPoint instructions with resolved branch/RIP-relative targets and RE notes (`PEB access`, `TEB access`, `direct syscall`, `CET indirect branch target`, `timing / anti-debug`, `packer stub`).
+- **Cryptographic Constant Scanner (`src/crypto.rs`)**: detects AES S-Box/Inv-S-Box, SHA-256/SHA-512/BLAKE3/MD5 IVs & round tables, ChaCha20/Salsa20, Blowfish, and CRC32/CRC32C tables with file offset, RVA, and section attribution.
+- **256-Bin Byte Histogram & Chi-Square (`src/entropy.rs`)**: added interactive histogram toggle on the Entropy card (`Null %`, `ASCII %`, `High-Byte %`, `χ²` uniformity score) and upgraded `peak_window_entropy` to O(N) incremental sliding windows.
+- **Resources, Manifest & Deep PE Internals**: parses `DIR_RESOURCE` (`VS_VERSION_INFO`, `RT_MANIFEST`, UAC `requestedExecutionLevel`), `LoadConfig` (`SecurityCookie` / `GS`, `GuardFlags`), `EX_DLLCHARACTERISTICS` (`CET`), `DEBUG_TYPE_REPRO`, PE Optional Header `CheckSum` verification, UTC COFF timestamps, Rich Header Rol32 checksum verification + VS2019/2022 toolset IDs, full/forwarded Exports (ordinals, RVAs, forwarders), COFF `/N` long section names, and `WIN_CERTIFICATE` Authenticode signer CN hints.
+- **Live Full-File Hex Browser (`GET /api/hex`)**: bounded in-memory raw binary cache enabling offset/RVA jumping, 512-byte Prev/Next paging, and direct click-to-jump from the Memory Map, Entropy Curve, Crypto hits, and IOCs.
+- **YARA Rule Generator (`src/yara.rs`, `--yara`, GUI tab)**: emits syntax-clean YARA rules with interactive toggle checkboxes (`imphash`, EntryPoint hex, PDB/IOC strings, filesize cap), copy, and `.yar` download.
+
+### Fixed
+- Guarded `rva_to_offset` against crafted PE integer overflow (`checked_add`), prevented 64-bit VA truncation in `to_rva`/TLS callbacks, and added `iat_rva` fallback when `ilt_rva` is unmapped.
+- Detected hidden pre-Authenticode overlays, labeled Authenticode bytes properly in `section_for_offset`, eliminated `.NET` minimal-IAT false positives, extended signature scanning to both head and EOF tail, merged duplicate static+delay DLLs in `api_graph`, disambiguated duplicate section names in `diff`, and expanded capabilities with a 10th `privilege_creds` bucket and virtual-size expansion detection.
+- Fixed Imports/Strings search inputs losing focus on keystroke in `ui_template.html` and added `Show all` expansion for large import/export tables.
+
 ## v2.1.0
 
 ### Added
