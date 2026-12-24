@@ -1,15 +1,22 @@
-# pe-lens
-
-**PE32+ binary analyzer & interactive visual workstation** in Rust.
-
-[![CI](https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/pe-lens/ci.yml?branch=main&style=flat-square)](https://github.com/Kxwie-Studios/pe-lens/actions)
-[![Release](https://img.shields.io/github/v/release/Kxwie-Studios/pe-lens?style=flat-square)](https://github.com/Kxwie-Studios/pe-lens/releases/latest)
-[![Rust 1.80+](https://img.shields.io/badge/Rust-1.80%2B-informational?style=flat-square)](#build--test)
-[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](./LICENSE)
-
-Cross-platform desktop GUI workstation, CLI, standalone offline HTML report generator, and Rust library (`#![forbid(unsafe_code)]`) for analyzing Windows PE32 / PE32+ binaries. Double-clicking `pe-lens.exe` launches the interactive workstation window immediately with multi-file drag-and-drop, EntryPoint x86/x64/ARM64 disassembly with IAT call resolution & CFG graph, `.NET` CLR `BSJB` metadata parsing, crypto constant scanning, sliding-window entropy & 256-bin byte histogram / Chi-Square analysis, clickable DLL-to-API capability graphs, PE resources/manifests/Authenticode inspection, live binary pattern search & hex paging, YARA rule generation, batch scanning, and side-by-side binary diffing.
-
-Prebuilt binaries are available on [Releases](https://github.com/Kxwie-Studios/pe-lens/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
+<div align="center">
+  <img src="./logo.svg" width="80" height="80" alt="pe-lens logo" />
+  <h1>pe-lens</h1>
+  <p><strong>Memory-safe PE32+ binary inspector and local desktop UI in Rust</strong></p>
+  <p>
+    <a href="https://github.com/Kxwie-Studios/pe-lens/releases/latest"><img src="https://img.shields.io/github/v/release/Kxwie-Studios/pe-lens?style=flat-square" alt="Release" /></a>
+    <a href="https://github.com/Kxwie-Studios/pe-lens/actions"><img src="https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/pe-lens/ci.yml?branch=main&style=flat-square" alt="CI" /></a>
+    <a href="#build--test"><img src="https://img.shields.io/badge/Rust-1.80%2B-informational?style=flat-square" alt="Rust 1.80+" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square" alt="License: MIT" /></a>
+  </p>
+  <p>
+    Standalone GUI, CLI, offline HTML reporter, and Rust crate (<code>#![forbid(unsafe_code)]</code>) for inspecting Windows PE32 and PE32+ binaries. Drop any <code>.exe</code>, <code>.dll</code>, or <code>.sys</code> into the window for x86/x64/ARM64 entry-point disasm, CFG graphs, .NET CLR metadata, wildcard byte search, diffing, and YARA export.
+  </p>
+  <p>
+    <a href="https://github.com/Kxwie-Studios/pe-lens/releases/latest">Releases</a> ·
+    <a href="./CHANGELOG.md">Changelog</a> ·
+    <a href="./SECURITY.md">Security</a>
+  </p>
+</div>
 
 ## Features
 
