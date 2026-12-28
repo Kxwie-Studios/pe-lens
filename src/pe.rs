@@ -22,6 +22,7 @@ const IMAGE_FILE_DLL: u16 = 0x2000;
 const DIR_EXPORT: usize = 0;
 const DIR_IMPORT: usize = 1;
 const DIR_RESOURCE: usize = 2;
+const DIR_EXCEPTION: usize = 3;
 const DIR_SECURITY: usize = 4;
 const DIR_BASERELOC: usize = 5;
 const DIR_DEBUG: usize = 6;
@@ -68,8 +69,11 @@ pub struct PeInfo {
     pub entry_disasm: Vec<DisasmInsn>,
     pub entry_cfg: Option<EntryCfg>,
     pub image_base: u64,
+    pub image_base_hex: String,
     pub size_of_image: u32,
     pub headers_size: usize,
+    pub functions: Vec<PeFunctionEntry>,
+    pub total_functions: usize,
     pub mitigations: Mitigations,
     pub load_config: Option<LoadConfigInfo>,
     pub data_directories: Vec<DataDirectoryEntry>,
@@ -91,6 +95,15 @@ pub struct PeInfo {
     pub authenticode: Option<AuthenticodeInfo>,
     pub resources: Option<ResourceSummary>,
     pub overlay: Option<OverlayInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PeFunctionEntry {
+    pub rva: u32,
+    pub end_rva: u32,
+    pub size: u32,
+    pub name: Option<String>,
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -454,10 +467,10 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         &mut iat_map,
     );
 
+    let entry_slice = entry_off.map(|off| section_clamped_slice(data, &sections, off, 512));
     let entry_disasm = match machine_raw {
-        0x8664 | 0x014c => entry_off
-            .map(|off| {
-                let slice = &data[off..data.len().min(off + 512)];
+        0x8664 | 0x014c => entry_slice
+            .map(|slice| {
                 disassemble_entry_with_iat(
                     slice,
                     entry_point_rva,
@@ -468,11 +481,8 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
                 )
             })
             .unwrap_or_default(),
-        0xaa64 => entry_off
-            .map(|off| {
-                let slice = &data[off..data.len().min(off + 512)];
-                disassemble_arm64(slice, entry_point_rva, image_base, 64, &iat_map)
-            })
+        0xaa64 => entry_slice
+            .map(|slice| disassemble_arm64(slice, entry_point_rva, image_base, 64, &iat_map))
             .unwrap_or_default(),
         _ => Vec::new(),
     };
@@ -490,6 +500,17 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         dirs.get(DIR_TLS).copied(),
         is_pe64,
         image_base,
+    );
+    let (functions, total_functions) = parse_functions(
+        data,
+        &sections,
+        headers_size,
+        dirs.get(DIR_EXCEPTION).copied(),
+        machine_raw,
+        entry_point_rva,
+        image_base,
+        &exports,
+        &tls_callbacks,
     );
     let debug_info = parse_debug_dir(data, &sections, headers_size, dirs.get(DIR_DEBUG).copied());
     let load_config = parse_load_config(data, &sections, headers_size, dirs.get(DIR_LOAD_CONFIG).copied(), is_pe64);
@@ -529,7 +550,30 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         .map_or(max_raw_end, |d| (d.rva as usize).saturating_add(d.size as usize));
     let pe_image_end = max_raw_end.max(cert_end).min(data.len());
 
-    let overlay = if data.len() > pe_image_end {
+    let pre_auth_gap = cert_dir.and_then(|cd| {
+        let cert_off = (cd.rva as usize).min(data.len());
+        if cert_off > max_raw_end {
+            let gap = &data[max_raw_end..cert_off];
+            if gap.iter().any(|&b| b != 0) {
+                return Some((max_raw_end, gap));
+            }
+        }
+        None
+    });
+
+    let overlay = if let Some((gap_off, gap)) = pre_auth_gap {
+        let loc = if data.len() > pe_image_end {
+            "pre-authenticode+eof"
+        } else {
+            "pre-authenticode"
+        };
+        Some(OverlayInfo {
+            offset: gap_off,
+            size: gap.len(),
+            entropy: shannon_entropy(gap),
+            location: loc.into(),
+        })
+    } else if data.len() > pe_image_end {
         let ov = &data[pe_image_end..];
         Some(OverlayInfo {
             offset: pe_image_end,
@@ -537,23 +581,6 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
             entropy: shannon_entropy(ov),
             location: "eof".into(),
         })
-    } else if let Some(cd) = cert_dir {
-        let cert_off = (cd.rva as usize).min(data.len());
-        if cert_off > max_raw_end {
-            let gap = &data[max_raw_end..cert_off];
-            if gap.iter().any(|&b| b != 0) {
-                Some(OverlayInfo {
-                    offset: max_raw_end,
-                    size: gap.len(),
-                    entropy: shannon_entropy(gap),
-                    location: "pre-authenticode".into(),
-                })
-            } else {
-                None
-            }
-        } else {
-            None
-        }
     } else {
         None
     };
@@ -578,8 +605,11 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         entry_disasm,
         entry_cfg,
         image_base,
+        image_base_hex: format!("0x{image_base:x}"),
         size_of_image,
         headers_size,
+        functions,
+        total_functions,
         mitigations: Mitigations {
             aslr: (dll_chars & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) != 0,
             high_entropy_va: (dll_chars & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) != 0,
@@ -852,15 +882,16 @@ fn parse_imports(
         } else {
             iat_rva
         };
-        let functions = parse_thunk_list(data, sections, headers_size, thunk_rva, is_pe64, 0);
+        let indexed = parse_thunk_list(data, sections, headers_size, thunk_rva, is_pe64, 0);
         if iat_rva != 0 {
-            for (idx, func) in functions.iter().enumerate() {
+            for (slot_idx, func) in &indexed {
                 let slot_va = image_base
                     .wrapping_add(u64::from(iat_rva))
-                    .wrapping_add((idx as u64).wrapping_mul(entry_size));
+                    .wrapping_add((*slot_idx as u64).wrapping_mul(entry_size));
                 iat_map.insert(slot_va, format!("{dll}!{func}"));
             }
         }
+        let functions: Vec<String> = indexed.into_iter().map(|(_, f)| f).collect();
         out.push(ImportDll { dll, functions });
     }
 
@@ -914,15 +945,16 @@ fn parse_delay_imports(
         if dll.is_empty() {
             continue;
         }
-        let functions = parse_thunk_list(data, sections, headers_size, int_rva, is_pe64, base_adjust);
+        let indexed = parse_thunk_list(data, sections, headers_size, int_rva, is_pe64, base_adjust);
         if let Some(iat_rva) = to_rva(u64::from(iat_raw), base_adjust).filter(|&r| r != 0) {
-            for (idx, func) in functions.iter().enumerate() {
+            for (slot_idx, func) in &indexed {
                 let slot_va = image_base
                     .wrapping_add(u64::from(iat_rva))
-                    .wrapping_add((idx as u64).wrapping_mul(entry_size));
+                    .wrapping_add((*slot_idx as u64).wrapping_mul(entry_size));
                 iat_map.entry(slot_va).or_insert_with(|| format!("{dll}!{func}"));
             }
         }
+        let functions: Vec<String> = indexed.into_iter().map(|(_, f)| f).collect();
         out.push(ImportDll { dll, functions });
     }
     out
@@ -944,14 +976,15 @@ fn parse_thunk_list(
     thunk_rva: u32,
     is_pe64: bool,
     base_adjust: u64,
-) -> Vec<String> {
+) -> Vec<(usize, String)> {
     let Some(mut thunk_off) = rva_to_offset(thunk_rva, sections, headers_size) else {
         return Vec::new();
     };
     let mut functions = Vec::new();
     let entry_size = if is_pe64 { 8 } else { 4 };
     let max_funcs = 4096;
-    while functions.len() < max_funcs && thunk_off + entry_size <= data.len() {
+    let mut slot_idx = 0usize;
+    while slot_idx < max_funcs && thunk_off + entry_size <= data.len() {
         let raw = if is_pe64 {
             read_u64(data, thunk_off).unwrap_or(0)
         } else {
@@ -961,15 +994,17 @@ fn parse_thunk_list(
         if raw == 0 {
             break;
         }
+        let cur_slot = slot_idx;
+        slot_idx += 1;
         let ordinal_flag = if is_pe64 { 1u64 << 63 } else { 1u64 << 31 };
         if (raw & ordinal_flag) != 0 {
             let ord = raw & 0xffff;
-            functions.push(format!("ord{ord}"));
+            functions.push((cur_slot, format!("ord{ord}")));
         } else if let Some(hint_rva) = to_rva(raw, base_adjust) {
             if let Some(hint_off) = rva_to_offset(hint_rva, sections, headers_size) {
                 let func = read_cstr(data, hint_off + 2, 256);
                 if !func.is_empty() {
-                    functions.push(func);
+                    functions.push((cur_slot, func));
                 }
             }
         }
@@ -1053,8 +1088,20 @@ fn resolve_mandiant_ordinal(stem: &str, ord: u16) -> Option<&'static str> {
             55 => Some("getservbyname"),
             56 => Some("getservbyport"),
             57 => Some("gethostname"),
+            101 => Some("wsaasyncselect"),
+            102 => Some("wsaasyncgethostbyaddr"),
+            103 => Some("wsaasyncgethostbyname"),
+            104 => Some("wsaasyncgetprotobynumber"),
+            105 => Some("wsaasyncgetprotobyname"),
+            106 => Some("wsaasyncgetservbyport"),
+            107 => Some("wsaasyncgetservbyname"),
+            108 => Some("wsacancelasyncrequest"),
+            109 => Some("wsasetblockinghook"),
+            110 => Some("wsaunhookblockinghook"),
             111 => Some("wsagetlasterror"),
             112 => Some("wsasetlasterror"),
+            113 => Some("wsacancelblockingcall"),
+            114 => Some("wsaisblocking"),
             115 => Some("wsastartup"),
             116 => Some("wsacleanup"),
             151 => Some("__wsafdisset"),
@@ -1062,19 +1109,55 @@ fn resolve_mandiant_ordinal(stem: &str, ord: u16) -> Option<&'static str> {
         },
         "oleaut32" => match ord {
             2 => Some("sysallocstring"),
+            3 => Some("sysreallocstring"),
             4 => Some("sysallocstringlen"),
+            5 => Some("sysreallocstringlen"),
             6 => Some("sysfreestring"),
             7 => Some("sysstringlen"),
             8 => Some("variantinit"),
             9 => Some("variantclear"),
             10 => Some("variantcopy"),
+            11 => Some("variantcopyind"),
             12 => Some("variantchangetype"),
+            13 => Some("varianttimetodosdatetime"),
+            14 => Some("dosdatetimetovarianttime"),
             15 => Some("safearraycreate"),
             16 => Some("safearraydestroy"),
+            17 => Some("safearraygetdim"),
+            18 => Some("safearraygetelemsize"),
+            19 => Some("safearraygetubound"),
+            20 => Some("safearraygetlbound"),
+            21 => Some("safearraylock"),
+            22 => Some("safearrayunlock"),
+            23 => Some("safearrayaccessdata"),
+            24 => Some("safearrayunaccessdata"),
+            25 => Some("safearraygetelement"),
+            26 => Some("safearrayputelement"),
+            27 => Some("safearraycopy"),
+            35 => Some("getactiveobject"),
+            36 => Some("safearrayallocdescriptor"),
+            37 => Some("safearrayallocdata"),
+            38 => Some("safearraydestroydescriptor"),
+            39 => Some("safearraydestroydata"),
+            40 => Some("safearrayredim"),
+            147 => Some("variantchangetypeex"),
+            149 => Some("sysstringbytelen"),
             150 => Some("sysallocstringbytelen"),
+            161 => Some("loadtypelib"),
+            162 => Some("loadregtypelib"),
+            163 => Some("registertypelib"),
+            183 => Some("loadtypelibex"),
+            184 => Some("systemtimetovarianttime"),
+            185 => Some("varianttimetosystemtime"),
             200 => Some("geterrorinfo"),
             201 => Some("seterrorinfo"),
+            202 => Some("createerrorinfo"),
             411 => Some("safearraycreatevector"),
+            412 => Some("safearraycopydata"),
+            417 => Some("oleloadpicture"),
+            418 => Some("oleloadpictureex"),
+            419 => Some("olecreatepictureindirect"),
+            420 => Some("olecreatefontindirect"),
             _ => None,
         },
         _ => None,
@@ -1392,26 +1475,52 @@ fn parse_authenticode(data: &[u8], dir: Option<DataDirectory>) -> Option<Authent
     let end = off.saturating_add(dir.size as usize).min(data.len());
     let blob = &data[off + 8..end];
 
-    let mut hints = Vec::new();
+    let mut cn_hints = Vec::new();
+    let mut org_hints = Vec::new();
     let mut seen = BTreeSet::new();
     const OID_CN: [u8; 5] = [0x06, 0x03, 0x55, 0x04, 0x03];
     const OID_ORG: [u8; 5] = [0x06, 0x03, 0x55, 0x04, 0x0a];
 
     let mut i = 0usize;
-    while i + 7 < blob.len() && hints.len() < 8 {
-        if blob[i..i + 5] == OID_CN || blob[i..i + 5] == OID_ORG {
+    while i + 7 < blob.len() {
+        let is_cn = blob[i..i + 5] == OID_CN;
+        let is_org = !is_cn && blob[i..i + 5] == OID_ORG;
+        if is_cn || is_org {
             let tag = blob[i + 5];
-            let slen = blob[i + 6] as usize;
-            if matches!(tag, 0x0c | 0x13 | 0x14 | 0x16) && (2..=120).contains(&slen) && i + 7 + slen <= blob.len() {
-                if let Ok(s) = std::str::from_utf8(&blob[i + 7..i + 7 + slen]) {
-                    let trimmed = s.trim();
-                    if !trimmed.is_empty() && trimmed.chars().all(|c| !c.is_control()) && seen.insert(trimmed.to_string()) {
-                        hints.push(trimmed.to_string());
+            if matches!(tag, 0x0c | 0x13 | 0x14 | 0x16) {
+                if let Some((slen, hdr_len)) = read_der_len(blob, i + 6) {
+                    let val_start = i + 6 + hdr_len;
+                    if (2..=200).contains(&slen) && val_start + slen <= blob.len() {
+                        if let Ok(s) = std::str::from_utf8(&blob[val_start..val_start + slen]) {
+                            let trimmed = s.trim();
+                            if !trimmed.is_empty() && trimmed.chars().all(|c| !c.is_control()) {
+                                if is_cn {
+                                    cn_hints.push(trimmed.to_string());
+                                } else {
+                                    org_hints.push(trimmed.to_string());
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
         i += 1;
+    }
+
+    // Prefer non-CA leaf CNs first (in X.509 Issuer appears before Subject inside a Certificate)
+    let mut hints = Vec::new();
+    for s in cn_hints.iter().rev() {
+        let low = s.to_ascii_lowercase();
+        let is_ca = low.contains("root") || low.contains("authority") || low.contains(" ca");
+        if !is_ca && seen.insert(s.clone()) && hints.len() < 8 {
+            hints.push(s.clone());
+        }
+    }
+    for s in cn_hints.iter().chain(org_hints.iter()) {
+        if seen.insert(s.clone()) && hints.len() < 8 {
+            hints.push(s.clone());
+        }
     }
 
     Some(AuthenticodeInfo {
@@ -1421,6 +1530,219 @@ fn parse_authenticode(data: &[u8], dir: Option<DataDirectory>) -> Option<Authent
         cert_type,
         signer_hints: hints,
     })
+}
+
+fn read_der_len(blob: &[u8], off: usize) -> Option<(usize, usize)> {
+    let first = *blob.get(off)?;
+    if (first & 0x80) == 0 {
+        return Some((usize::from(first), 1));
+    }
+    let count = usize::from(first & 0x7f);
+    if count == 0 || count > 2 || off + 1 + count > blob.len() {
+        return None;
+    }
+    let mut val = 0usize;
+    for j in 0..count {
+        val = (val << 8) | usize::from(blob[off + 1 + j]);
+    }
+    Some((val, 1 + count))
+}
+
+fn section_clamped_slice<'a>(data: &'a [u8], sections: &[SectionInfo], off: usize, max_len: usize) -> &'a [u8] {
+    if off >= data.len() {
+        return &[];
+    }
+    let mut sec_end = data.len();
+    for s in sections {
+        let start = s.raw_offset as usize;
+        let end = start.saturating_add(s.raw_size as usize).min(data.len());
+        if s.raw_size > 0 && off >= start && off < end {
+            sec_end = end;
+            break;
+        }
+    }
+    let end = off.saturating_add(max_len).min(sec_end);
+    &data[off..end]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_functions(
+    data: &[u8],
+    sections: &[SectionInfo],
+    headers_size: usize,
+    dir: Option<DataDirectory>,
+    machine_raw: u16,
+    entry_point_rva: u32,
+    image_base: u64,
+    exports: &ExportInfo,
+    tls_callbacks: &[u64],
+) -> (Vec<PeFunctionEntry>, usize) {
+    let mut by_rva: BTreeMap<u32, PeFunctionEntry> = BTreeMap::new();
+    let mut total_pdata = 0usize;
+
+    if let Some(d) = dir {
+        if d.rva != 0 && d.size > 0 {
+            if let Some(off) = rva_to_offset(d.rva, sections, headers_size) {
+                let end = off.saturating_add(d.size as usize).min(data.len());
+                if machine_raw == 0x8664 {
+                    let mut cur = off;
+                    while cur + 12 <= end {
+                        let begin = read_u32(data, cur).unwrap_or(0);
+                        let end_rva = read_u32(data, cur + 4).unwrap_or(0);
+                        cur += 12;
+                        if begin == 0 || end_rva <= begin {
+                            continue;
+                        }
+                        total_pdata += 1;
+                        if by_rva.len() < 450 {
+                            by_rva.entry(begin).or_insert(PeFunctionEntry {
+                                rva: begin,
+                                end_rva,
+                                size: end_rva.saturating_sub(begin),
+                                name: None,
+                                kind: "pdata".into(),
+                            });
+                        }
+                    }
+                } else if machine_raw == 0xaa64 {
+                    let mut cur = off;
+                    while cur + 8 <= end {
+                        let begin = read_u32(data, cur).unwrap_or(0);
+                        let unwind = read_u32(data, cur + 4).unwrap_or(0);
+                        cur += 8;
+                        if begin == 0 {
+                            continue;
+                        }
+                        total_pdata += 1;
+                        let packed_len = if (unwind & 3) != 0 {
+                            ((unwind >> 2) & 0x7ff) * 4
+                        } else {
+                            0
+                        };
+                        if by_rva.len() < 450 {
+                            by_rva.entry(begin).or_insert(PeFunctionEntry {
+                                rva: begin,
+                                end_rva: begin.saturating_add(packed_len),
+                                size: packed_len,
+                                name: None,
+                                kind: "pdata".into(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if entry_point_rva != 0 {
+        let entry = by_rva.entry(entry_point_rva).or_insert(PeFunctionEntry {
+            rva: entry_point_rva,
+            end_rva: entry_point_rva,
+            size: 0,
+            name: None,
+            kind: "entrypoint".into(),
+        });
+        entry.name = Some("EntryPoint".into());
+        entry.kind = "entrypoint".into();
+    }
+
+    for (idx, &cb_va) in tls_callbacks.iter().enumerate() {
+        if let Some(delta) = cb_va.checked_sub(image_base) {
+            if let Ok(rva) = u32::try_from(delta) {
+                let entry = by_rva.entry(rva).or_insert(PeFunctionEntry {
+                    rva,
+                    end_rva: rva,
+                    size: 0,
+                    name: None,
+                    kind: "tls".into(),
+                });
+                entry.name = Some(format!("TlsCallback_{idx}"));
+                entry.kind = "tls".into();
+            }
+        }
+    }
+
+    for exp in exports.entries.iter().take(256) {
+        if exp.rva == 0 || exp.forwarder.is_some() {
+            continue;
+        }
+        let label = exp
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("Ordinal_{}", exp.ordinal));
+        if let Some(existing) = by_rva.get_mut(&exp.rva) {
+            if existing.name.is_none() {
+                existing.name = Some(label);
+            }
+            if existing.kind == "pdata" {
+                existing.kind = "export".into();
+            }
+        } else if by_rva.len() < 500 {
+            by_rva.insert(
+                exp.rva,
+                PeFunctionEntry {
+                    rva: exp.rva,
+                    end_rva: exp.rva,
+                    size: 0,
+                    name: Some(label),
+                    kind: "export".into(),
+                },
+            );
+        }
+    }
+
+    let total = total_pdata.max(by_rva.len());
+    (by_rva.into_values().take(500).collect(), total)
+}
+
+pub fn disassemble_rva(
+    data: &[u8],
+    pe: &PeInfo,
+    rva: u32,
+    max_insns: usize,
+) -> Result<(Vec<DisasmInsn>, Option<EntryCfg>), String> {
+    let off = rva_to_offset(rva, &pe.sections, pe.headers_size)
+        .ok_or_else(|| format!("RVA 0x{rva:x} does not map to file bytes"))?;
+    let max_bytes = (max_insns.clamp(1, 256)) * 16;
+    let slice = section_clamped_slice(data, &pe.sections, off, max_bytes);
+    if slice.is_empty() {
+        return Err(format!("No code bytes at RVA 0x{rva:x}"));
+    }
+
+    let mut iat_map = BTreeMap::new();
+    let is_pe64 = pe.format == "PE32+";
+    if let Some(imp_dir) = pe.data_directories.iter().find(|d| d.index == DIR_IMPORT) {
+        let _ = parse_imports(
+            data,
+            &pe.sections,
+            pe.headers_size,
+            Some(DataDirectory { rva: imp_dir.rva, size: imp_dir.size }),
+            is_pe64,
+            pe.image_base,
+            &mut iat_map,
+        );
+    }
+    if let Some(delay_dir) = pe.data_directories.iter().find(|d| d.index == DIR_DELAY_IMPORT) {
+        let _ = parse_delay_imports(
+            data,
+            &pe.sections,
+            pe.headers_size,
+            Some(DataDirectory { rva: delay_dir.rva, size: delay_dir.size }),
+            is_pe64,
+            pe.image_base,
+            &mut iat_map,
+        );
+    }
+
+    let cap = max_insns.clamp(1, 256);
+    let insns = match pe.machine.as_str() {
+        "x86_64" => disassemble_entry_with_iat(slice, rva, pe.image_base, true, cap, &iat_map),
+        "x86" => disassemble_entry_with_iat(slice, rva, pe.image_base, false, cap, &iat_map),
+        "ARM64" => disassemble_arm64(slice, rva, pe.image_base, cap, &iat_map),
+        other => return Err(format!("Disassembly unsupported for architecture '{other}'")),
+    };
+    let cfg = build_entry_cfg(&insns);
+    Ok((insns, cfg))
 }
 
 fn parse_resources(

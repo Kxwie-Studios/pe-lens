@@ -169,7 +169,7 @@ pub fn evaluate_triage_with_crypto(
     }
 
     if let Some(ep_sec) = &pe.entry_section {
-        if ep_sec != ".text" && ep_sec != "INIT" {
+        if ep_sec != ".text" && ep_sec != "INIT" && ep_sec != "CODE" {
             score += 12;
             findings.push(Finding {
                 severity: "medium".into(),
@@ -732,7 +732,6 @@ fn classify_api(func: &str) -> Option<&'static str> {
             | "ntquerysysteminformation"
             | "setwindowshookexa"
             | "setwindowshookexw"
-            | "addvectoredexceptionhandler"
     ) {
         return Some("evasion_hooks");
     }

@@ -631,3 +631,71 @@ fn enforces_csrf_and_serves_binary_pattern_search() {
 
     handle.join().unwrap();
 }
+
+#[test]
+fn v24_cfg_edges_arm64_signed_loads_host_allowlist_and_disasm_endpoint() {
+    let iat = BTreeMap::new();
+    let code: &[u8] = &[0x74, 0x03, 0x90, 0xeb, 0xfb, 0xc3];
+    let insns = disassemble_entry(code, 0x1000, 0x0001_4000_0000, true, 16);
+    let cfg = build_entry_cfg(&insns).expect("cfg");
+    assert!(cfg.edges.iter().any(|e| e.kind == "branch_taken"), "edges={:?}", cfg.edges);
+    assert!(cfg.edges.iter().any(|e| e.kind == "backedge"), "edges={:?}", cfg.edges);
+    assert_eq!(insns[0].va_hex, "0x140001000");
+
+    let mut a64_buf = Vec::new();
+    for w in [0xb980_0820u32, 0x3dc0_0020u32, 0xd65f_03c0u32] {
+        a64_buf.extend_from_slice(&w.to_le_bytes());
+    }
+    let a64 = disassemble_arm64(&a64_buf, 0x1000, 0x0001_4000_0000, 8, &iat);
+    assert_eq!(a64[0].mnemonic, "ldrsw");
+    assert_eq!(a64[1].mnemonic, "dw");
+
+    let raw = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: vec![0x90u8; 256],
+        with_rich: false,
+        with_tls: false,
+        with_imports: false,
+        overlay: Vec::new(),
+    });
+    let rep = analyze_bytes("disasm_test.exe", &raw, &AnalyzeOptions::default()).unwrap();
+    let sha = rep.sha256.clone();
+    let store = Arc::new(Mutex::new(SessionState::default()));
+    store.lock().unwrap().insert(rep, Some(raw));
+    let index = render_html_session(&[], true, "tok");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let store_srv = Arc::clone(&store);
+    let handle = thread::spawn(move || {
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().unwrap();
+            handle_connection_with_csrf(stream, &index, Arc::clone(&store_srv), "tok").unwrap();
+        }
+    });
+
+    {
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: attacker.example:8080\r\n\r\n")
+            .unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 403 Forbidden"), "resp={resp}");
+    }
+
+    {
+        let mut client = TcpStream::connect(addr).unwrap();
+        let req = format!(
+            "GET /api/disasm?sha={sha}&rva=0x1000&max=8 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "resp={resp}");
+        assert!(resp.contains("\"mnemonic\":\"nop\""));
+    }
+
+    handle.join().unwrap();
+}

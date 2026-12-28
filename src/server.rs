@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::entropy::encode_hex;
 use crate::html_ui::render_html_session;
-use crate::pe::{offset_to_rva, rva_to_offset_pe, section_for_offset};
+use crate::pe::{disassemble_rva, offset_to_rva, rva_to_offset_pe, section_for_offset};
 use crate::{analyze_bytes, AnalysisReport, AnalyzeOptions};
 
 const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
@@ -239,14 +239,18 @@ fn handle_connection_internal(
 
     let mut content_length = 0usize;
     let mut provided_csrf: Option<String> = None;
+    let mut host_header: Option<String> = None;
     let mut header_count = 0usize;
+    let mut headers_complete = false;
     while header_count < MAX_HEADER_LINES {
         let Some(line) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES)? else {
+            headers_complete = true;
             break;
         };
         header_count += 1;
         let trimmed = line.trim();
         if trimmed.is_empty() {
+            headers_complete = true;
             break;
         }
         if let Some((k, v)) = trimmed.split_once(':') {
@@ -254,7 +258,31 @@ fn handle_connection_internal(
                 content_length = v.trim().parse().unwrap_or(0);
             } else if k.eq_ignore_ascii_case("x-pe-lens-token") {
                 provided_csrf = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("host") {
+                host_header = Some(v.trim().to_string());
             }
+        }
+    }
+
+    if !headers_complete {
+        write_response(
+            &mut stream,
+            "431 Request Header Fields Too Large",
+            "application/json",
+            br#"{"error":"too many request headers"}"#,
+        )?;
+        return Ok(());
+    }
+
+    if let Some(ref host) = host_header {
+        if !is_allowed_loopback_host(host) {
+            write_response(
+                &mut stream,
+                "403 Forbidden",
+                "application/json",
+                br#"{"error":"disallowed Host header"}"#,
+            )?;
+            return Ok(());
         }
     }
 
@@ -270,6 +298,10 @@ fn handle_connection_internal(
 
     if method == "GET" && target.starts_with("/api/hex") {
         return handle_hex_request(&mut stream, target, store.as_ref());
+    }
+
+    if method == "GET" && target.starts_with("/api/disasm") {
+        return handle_disasm_request(&mut stream, target, store.as_ref());
     }
 
     if method == "GET" && target.starts_with("/api/search") {
@@ -334,8 +366,20 @@ fn handle_connection_internal(
             )?;
             return Ok(());
         }
-        let mut body = vec![0u8; content_length];
-        reader.read_exact(&mut body)?;
+        let mut body = Vec::with_capacity(content_length.min(64 * 1024));
+        reader
+            .by_ref()
+            .take(content_length as u64)
+            .read_to_end(&mut body)?;
+        if body.len() != content_length {
+            write_response(
+                &mut stream,
+                "400 Bad Request",
+                "application/json",
+                br#"{"error":"truncated request body"}"#,
+            )?;
+            return Ok(());
+        }
 
         let name = extract_query_param(target, "name").unwrap_or_else(|| "uploaded.bin".to_string());
         let opts = AnalyzeOptions {
@@ -442,6 +486,7 @@ fn handle_search_request(
     };
 
     let ascii_ci = mode == "ascii";
+    let utf16_ci = mode == "utf16";
     let mut hits = Vec::new();
     let mut truncated = false;
     let plen = pattern.len();
@@ -452,7 +497,7 @@ fn handle_search_request(
             let matched = pattern.iter().enumerate().all(|(k, want)| match want {
                 None => true,
                 Some(b) => {
-                    if ascii_ci {
+                    if ascii_ci || (utf16_ci && (k & 1) == 0 && pattern.get(k + 1) == Some(&Some(0))) {
                         raw[i + k].eq_ignore_ascii_case(b)
                     } else {
                         raw[i + k] == *b
@@ -636,6 +681,87 @@ fn extract_query_param(target: &str, key: &str) -> Option<String> {
     None
 }
 
+fn is_allowed_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix("[::1]") {
+        return rest.is_empty()
+            || rest
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    }
+    let name = match trimmed.split_once(':') {
+        Some((h, p)) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            h
+        }
+        None => trimmed,
+    };
+    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1"
+}
+
+fn handle_disasm_request(
+    stream: &mut TcpStream,
+    target: &str,
+    store: Option<&SessionStore>,
+) -> std::io::Result<()> {
+    let sha = extract_query_param(target, "sha").unwrap_or_default();
+    let max_insns = extract_query_param(target, "max")
+        .and_then(|s| parse_num(&s))
+        .unwrap_or(96)
+        .clamp(1, 256);
+
+    let pair = store.and_then(|s| s.lock().ok()).and_then(|g| {
+        let rep = g.reports.get(&sha)?.clone();
+        let raw = g.raw_bytes.get(&sha).cloned()?;
+        Some((rep, raw))
+    });
+    let Some((rep, raw)) = pair else {
+        return write_response(
+            stream,
+            "404 Not Found",
+            "application/json",
+            br#"{"error":"raw binary bytes not cached for this sample"}"#,
+        );
+    };
+
+    let rva_u64 = extract_query_param(target, "rva")
+        .and_then(|s| parse_num(&s))
+        .unwrap_or(rep.pe.entry_point_rva as usize);
+    let Ok(rva) = u32::try_from(rva_u64) else {
+        return write_response(
+            stream,
+            "400 Bad Request",
+            "application/json",
+            br#"{"error":"rva out of 32-bit range"}"#,
+        );
+    };
+
+    match disassemble_rva(&raw, &rep.pe, rva, max_insns) {
+        Ok((disasm, cfg)) => {
+            let section = rva_to_offset_pe(&rep.pe, rva)
+                .map(|off| section_for_offset(&rep.pe, off))
+                .unwrap_or_else(|| "unknown".into());
+            let resp = serde_json::json!({
+                "rva": rva,
+                "section": section,
+                "disasm": disasm,
+                "cfg": cfg,
+            })
+            .to_string();
+            write_response(stream, "200 OK", "application/json", resp.as_bytes())
+        }
+        Err(msg) => {
+            let err = serde_json::json!({ "error": msg }).to_string();
+            write_response(stream, "400 Bad Request", "application/json", err.as_bytes())
+        }
+    }
+}
+
 fn percent_decode(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -650,11 +776,7 @@ fn percent_decode(input: &str) -> String {
                 }
             }
         }
-        if bytes[i] == b'+' {
-            out.push(b' ');
-        } else {
-            out.push(bytes[i]);
-        }
+        out.push(bytes[i]);
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()

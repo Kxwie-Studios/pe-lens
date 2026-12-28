@@ -18,6 +18,9 @@ pub fn render_html_session(
         serde_json::to_string(initial_reports)
             .unwrap_or_else(|_| "[]".to_string())
             .replace("</", "<\\/")
+            .replace("<!--", "<\\!--")
+            .replace('\u{2028}', "\\u2028")
+            .replace('\u{2029}', "\\u2029")
     };
 
     let template = include_str!("ui_template.html");

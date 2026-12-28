@@ -89,7 +89,7 @@ where
                         runtime_version = Some(ver);
                     }
                 }
-                let ver_padded = (ver_len + 3) & !3;
+                let ver_padded = ver_len.saturating_add(3) & !3;
                 let hdr2 = ver_start.saturating_add(ver_padded);
                 if hdr2 + 4 <= meta_end {
                     let num_streams = usize::from(read_u16(data, hdr2 + 2).unwrap_or(0)).min(32);
@@ -197,6 +197,12 @@ fn parse_tilde_tables(
             off += 4;
         }
     }
+    if (heap_sizes & 0x40) != 0 {
+        off = off.saturating_add(4);
+        if off > tilde.len() {
+            return;
+        }
+    }
     *type_def_count = row_counts[0x02];
     *method_def_count = row_counts[0x06];
 
@@ -259,7 +265,8 @@ fn parse_tilde_tables(
             0x1b => Some(blob_idx_sz),
             0x1c => Some(2 + member_fwd + str_idx_sz + small_idx(0x1a)),
             0x1d => Some(4 + small_idx(0x04)),
-            0x1e | 0x1f => Some(4 + 4),
+            0x1e => Some(4 + 4),
+            0x1f => Some(4),
             0x20 => Some(4 + 8 + 4 + blob_idx_sz + str_idx_sz * 2),
             0x21 => Some(4),
             0x22 => Some(4 + 4 + 4),

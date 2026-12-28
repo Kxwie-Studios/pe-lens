@@ -202,6 +202,7 @@ const state = {
   activeTab: "findings",
   leftChartMode: "entropy",
   disasmMode: "table",
+  customDisasm: null,
   selectedHex: { kind: "entrypoint", secIdx: -1, offset: 0, label: "", hex: "", baseAddr: 0, fileSize: 0 },
   binSearch: { mode: "hex", query: "", hits: null, truncated: false, error: "" },
   graphFilter: null,
@@ -305,6 +306,7 @@ function currentReport() { return state.reports[state.activeIdx] || null; }
 function resetHexToEntrypoint() {
   const r = currentReport();
   if (!r) return;
+  state.customDisasm = null;
   state.selectedHex = {
     kind: "entrypoint",
     secIdx: -1,
@@ -906,24 +908,34 @@ function indexSections(sections) {
   return { map, keys };
 }
 
-function formatEpWildcardHex(hexStr, maxBytes) {
+function formatEpWildcardHex(hexStr, maxBytes, disasm, machine) {
   const raw = [];
   for (let i = 0; i + 1 < hexStr.length && raw.length < maxBytes; i += 2) {
     const b = parseInt(hexStr.slice(i, i + 2), 16);
     if (!Number.isNaN(b)) raw.push(b);
   }
-  const out = [];
-  for (let p = 0; p < raw.length;) {
-    const b = raw[p];
-    if ((b === 0xe8 || b === 0xe9) && p + 4 < raw.length) {
-      out.push(b.toString(16).padStart(2, "0"), "??", "??", "??", "??");
-      p += 5;
-    } else {
-      out.push(b.toString(16).padStart(2, "0"));
-      p += 1;
+  const isX86 = machine === "x86_64" || machine === "x86";
+  if (isX86 && Array.isArray(disasm) && disasm.length) {
+    const out = [];
+    let cursor = 0;
+    for (const ins of disasm) {
+      if (cursor >= raw.length) break;
+      const ilen = Math.floor((ins.bytes_hex || "").length / 2);
+      if (ilen <= 0 || cursor + ilen > raw.length) break;
+      const isRel32 = ins.branch_target !== undefined && ins.branch_target !== null && ilen >= 5;
+      if (isRel32) {
+        const pre = ilen - 4;
+        for (let j = 0; j < pre; j++) out.push(raw[cursor + j].toString(16).padStart(2, "0"));
+        out.push("??", "??", "??", "??");
+      } else {
+        for (let j = 0; j < ilen; j++) out.push(raw[cursor + j].toString(16).padStart(2, "0"));
+      }
+      cursor += ilen;
     }
+    while (cursor < raw.length) out.push(raw[cursor++].toString(16).padStart(2, "0"));
+    return out.join(" ");
   }
-  return out.join(" ");
+  return raw.map(b => b.toString(16).padStart(2, "0")).join(" ");
 }
 
 function buildCustomYara(r) {
@@ -954,7 +966,7 @@ function buildCustomYara(r) {
   const otherVars = [];
   let strs = "";
   if (o.ep && r.pe.entry_point_rva !== 0 && r.pe.entry_bytes_hex && r.pe.entry_bytes_hex.length >= 16) {
-    strs += `        $ep = { ${formatEpWildcardHex(r.pe.entry_bytes_hex, 24)} }\n`;
+    strs += `        $ep = { ${formatEpWildcardHex(r.pe.entry_bytes_hex, 24, r.pe.entry_disasm, r.pe.machine)} }\n`;
     hasEp = true;
   }
   if (o.iocs) {
@@ -1208,10 +1220,15 @@ function renderTabPanel() {
   }
 
   if (state.activeTab === "sections") {
-    const disasm = r.pe.entry_disasm || [];
-    const cfg = r.pe.entry_cfg;
+    const activeD = state.customDisasm && state.customDisasm.sha === r.sha256 ? state.customDisasm : null;
+    const disasm = activeD ? activeD.disasm : (r.pe.entry_disasm || []);
+    const cfg = activeD ? activeD.cfg : r.pe.entry_cfg;
+    const disasmLabel = activeD
+      ? `${activeD.label} (${esc(r.pe.machine)} · ${disasm.length} instructions at ${hex(activeD.rva)}`
+      : `EntryPoint Disassembly (${esc(r.pe.machine)} · ${disasm.length} instructions at ${hex(r.pe.entry_point_rva)}`;
     const hasCfg = Boolean(cfg && cfg.blocks && cfg.blocks.length);
     if (!hasCfg) state.disasmMode = "table";
+    const funcs = r.pe.functions || [];
     const hx = state.selectedHex;
     panel.innerHTML = `
       <table><thead><tr><th>NAME</th><th>RVA</th><th>VSIZE</th><th>RSIZE</th><th>PERM</th><th>ENTROPY</th><th>PEAK</th><th>BLAKE3</th></tr></thead>
@@ -1232,9 +1249,20 @@ function renderTabPanel() {
       }).join("")}
       </tbody></table>
 
+      ${funcs.length ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:14px 0 6px">
+          <h4 class="card-title" style="margin:0">Functions (${r.pe.total_functions || funcs.length} via .pdata / Exports / TLS)</h4>
+          ${activeD ? `<button type="button" class="btn" id="disasm-reset-ep">Reset to EntryPoint</button>` : ""}
+        </div>
+        <div class="api-chip-list" style="max-height:110px;overflow:auto;margin-bottom:8px">
+          ${funcs.slice(0, 64).map(fn => `<button type="button" class="pill ${LIVE_MODE ? "click" : ""}" data-fn-rva="${fn.rva}" data-fn-lbl="${esc(fn.name || fn.kind)}" title="${esc(fn.kind)} ${hex(fn.rva)}${fn.size ? ` (${fn.size}B)` : ""}">
+            <span class="mono">${esc(fn.name || ("sub_" + fn.rva.toString(16)))}</span> <span class="muted">${hex(fn.rva)}</span>
+          </button>`).join("")}
+        </div>` : ""}
+
       ${disasm.length ? `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:16px 0 8px">
-          <h4 class="card-title" style="margin:0">EntryPoint Disassembly (${esc(r.pe.machine)} · ${disasm.length} instructions at ${hex(r.pe.entry_point_rva)}${hasCfg ? ` · ${cfg.blocks.length} CFG blocks` : ""})</h4>
+          <h4 class="card-title" style="margin:0">${disasmLabel}${hasCfg ? ` · ${cfg.blocks.length} CFG blocks` : ""})</h4>
           ${hasCfg ? `<div class="tabs-bar">
             <button type="button" class="btn ${state.disasmMode==="table"?"active":""}" id="disasm-mode-tbl">Table</button>
             <button type="button" class="btn ${state.disasmMode==="cfg"?"active":""}" id="disasm-mode-cfg">CFG Graph</button>
@@ -1246,7 +1274,7 @@ function renderTabPanel() {
           <div style="max-height:280px;overflow:auto;border:1px solid var(--bd);border-radius:9px;background:var(--elev)">
             <table><thead><tr><th>VA</th><th>RVA</th><th>BYTES</th><th>INSTRUCTION</th><th>NOTE</th></tr></thead><tbody>
               ${disasm.map(d => `<tr>
-                <td class="mono muted" style="white-space:nowrap">${hex64(d.va)}</td>
+                <td class="mono muted" style="white-space:nowrap">${esc(d.va_hex || hex64(d.va))}</td>
                 <td class="mono muted">${hex(d.rva)}</td>
                 <td class="mono muted" style="font-size:11px">${esc(d.bytes_hex)}</td>
                 <td class="mono" style="white-space:nowrap"><span class="disasm-mnem">${esc(d.mnemonic)}</span> ${esc(d.operands)}</td>
@@ -1286,9 +1314,32 @@ function renderTabPanel() {
     panel.querySelectorAll("tr.clickable[data-sec-idx]").forEach(tr => {
       tr.onclick = () => {
         const s = r.pe.sections[Number(tr.dataset.secIdx)];
+        if (!s.raw_size) {
+          showToast(`Section ${s.name} has zero raw bytes on disk (virtual-only, e.g. .bss).`, true);
+          return;
+        }
         jumpHexToOffset(s.raw_offset, s.name, true);
       };
     });
+    const resetEpBtn = el("disasm-reset-ep");
+    if (resetEpBtn) resetEpBtn.onclick = () => { state.customDisasm = null; renderTabPanel(); };
+    if (LIVE_MODE) {
+      panel.querySelectorAll("button[data-fn-rva]").forEach(btn => {
+        btn.onclick = async () => {
+          const rva = Number(btn.dataset.fnRva);
+          const lbl = btn.dataset.fnLbl || hex(rva);
+          try {
+            const resp = await fetch(`/api/disasm?sha=${encodeURIComponent(r.sha256)}&rva=0x${rva.toString(16)}&max=96`);
+            const d = await resp.json();
+            if (!resp.ok) { showToast(d.error || `HTTP ${resp.status}`); return; }
+            state.customDisasm = { sha: r.sha256, rva: d.rva, label: lbl, disasm: d.disasm || [], cfg: d.cfg || null };
+            renderTabPanel();
+          } catch (err) {
+            showToast(`Disasm failed: ${err.message}`);
+          }
+        };
+      });
+    }
     const tblBtn = el("disasm-mode-tbl"), cfgBtn = el("disasm-mode-cfg");
     if (tblBtn) tblBtn.onclick = () => { state.disasmMode = "table"; renderTabPanel(); };
     if (cfgBtn) cfgBtn.onclick = () => { state.disasmMode = "cfg"; renderTabPanel(); };

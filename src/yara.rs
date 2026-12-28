@@ -37,7 +37,12 @@ pub fn generate_yara(report: &AnalysisReport) -> String {
     let mut strings_block = String::new();
 
     if report.pe.entry_point_rva != 0 && report.pe.entry_bytes_hex.len() >= 16 {
-        let ep_pattern = format_ep_pattern_with_wildcards(&report.pe.entry_bytes_hex, 24);
+        let ep_pattern = format_ep_pattern_with_wildcards(
+            &report.pe.entry_bytes_hex,
+            &report.pe.entry_disasm,
+            &report.pe.machine,
+            24,
+        );
         let _ = writeln!(strings_block, "        $ep = {{ {ep_pattern} }}");
         has_ep = true;
     }
@@ -132,7 +137,12 @@ fn escape_yara(s: &str) -> String {
     out
 }
 
-fn format_ep_pattern_with_wildcards(hex: &str, max_bytes: usize) -> String {
+fn format_ep_pattern_with_wildcards(
+    hex: &str,
+    disasm: &[crate::disasm::DisasmInsn],
+    machine: &str,
+    max_bytes: usize,
+) -> String {
     let mut raw = Vec::with_capacity(max_bytes);
     let bytes = hex.as_bytes();
     let mut i = 0;
@@ -145,21 +155,40 @@ fn format_ep_pattern_with_wildcards(hex: &str, max_bytes: usize) -> String {
         i += 2;
     }
 
-    let mut tokens: Vec<String> = Vec::with_capacity(raw.len());
-    let mut p = 0;
-    while p < raw.len() {
-        let b = raw[p];
-        if (b == 0xe8 || b == 0xe9) && p + 4 < raw.len() {
-            tokens.push(format!("{b:02x}"));
-            tokens.push("??".into());
-            tokens.push("??".into());
-            tokens.push("??".into());
-            tokens.push("??".into());
-            p += 5;
-        } else {
-            tokens.push(format!("{b:02x}"));
-            p += 1;
+    let is_x86 = matches!(machine, "x86_64" | "x86");
+    if is_x86 && !disasm.is_empty() {
+        let mut tokens: Vec<String> = Vec::with_capacity(raw.len());
+        let mut cursor = 0usize;
+        for ins in disasm {
+            if cursor >= raw.len() {
+                break;
+            }
+            let ilen = ins.bytes_hex.len() / 2;
+            if ilen == 0 || cursor + ilen > raw.len() {
+                break;
+            }
+            let is_rel32_branch = ins.branch_target.is_some() && ilen >= 5;
+            if is_rel32_branch {
+                let prefix_len = ilen - 4;
+                for &b in &raw[cursor..cursor + prefix_len] {
+                    tokens.push(format!("{b:02x}"));
+                }
+                for _ in 0..4 {
+                    tokens.push("??".into());
+                }
+            } else {
+                for &b in &raw[cursor..cursor + ilen] {
+                    tokens.push(format!("{b:02x}"));
+                }
+            }
+            cursor += ilen;
         }
+        while cursor < raw.len() {
+            tokens.push(format!("{:02x}", raw[cursor]));
+            cursor += 1;
+        }
+        return tokens.join(" ");
     }
-    tokens.join(" ")
+
+    raw.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
 }

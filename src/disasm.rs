@@ -7,6 +7,7 @@ use crate::entropy::encode_hex;
 #[derive(Debug, Clone, Serialize)]
 pub struct DisasmInsn {
     pub va: u64,
+    pub va_hex: String,
     pub rva: u32,
     pub bytes_hex: String,
     pub mnemonic: String,
@@ -67,6 +68,7 @@ const SHIFT_OPS: [&str; 8] = ["rol", "ror", "rcl", "rcr", "shl", "shr", "sal", "
 #[derive(Default, Clone, Copy)]
 struct Prefixes {
     op_size: bool,
+    addr_size: bool,
     seg: Option<&'static str>,
     rep_f2: bool,
     rep_f3: bool,
@@ -120,6 +122,7 @@ pub fn disassemble_entry_with_iat(
             let actual_len = len.max(1).min(bytes.len() - start);
             out.push(DisasmInsn {
                 va,
+                va_hex: format!("0x{va:x}"),
                 rva,
                 bytes_hex: encode_hex(&bytes[start..start + actual_len]),
                 mnemonic,
@@ -131,6 +134,7 @@ pub fn disassemble_entry_with_iat(
         } else {
             out.push(DisasmInsn {
                 va,
+                va_hex: format!("0x{va:x}"),
                 rva,
                 bytes_hex: format!("{:02x}", bytes[start]),
                 mnemonic: "db".into(),
@@ -190,6 +194,7 @@ pub fn disassemble_arm64(
             decode_arm64_word(word, va, &mut adrp_pages, iat_map);
         out.push(DisasmInsn {
             va,
+            va_hex: format!("0x{va:x}"),
             rva,
             bytes_hex: encode_hex(&bytes[pos..pos + 4]),
             mnemonic,
@@ -224,16 +229,27 @@ fn decode_arm64_word(
     }
     if (w & 0xffff_fc1f) == 0xd61f_0000 {
         let rn = (w >> 5) & 31;
+        *adrp_pages = [None; 32];
         return ("br".into(), a64_reg(rn, true, false), Some("indirect branch".into()), None);
     }
     if (w & 0xffff_fc1f) == 0xd63f_0000 {
         let rn = (w >> 5) & 31;
+        for slot in adrp_pages.iter_mut().take(19) {
+            *slot = None;
+        }
         return ("blr".into(), a64_reg(rn, true, false), Some("indirect call".into()), None);
     }
     if (w & 0x7c00_0000) == 0x1400_0000 {
         let is_bl = (w >> 31) != 0;
         let off = sign_extend(w & 0x03ff_ffff, 26) * 4;
         let target = va.wrapping_add(off as u64);
+        if is_bl {
+            for slot in adrp_pages.iter_mut().take(19) {
+                *slot = None;
+            }
+        } else {
+            *adrp_pages = [None; 32];
+        }
         return (
             if is_bl { "bl" } else { "b" }.into(),
             format!("0x{target:x}"),
@@ -245,6 +261,7 @@ fn decode_arm64_word(
         let cond = (w & 0xf) as usize;
         let off = sign_extend((w >> 5) & 0x7ffff, 19) * 4;
         let target = va.wrapping_add(off as u64);
+        *adrp_pages = [None; 32];
         return (
             format!("b.{}", A64_CC[cond]),
             format!("0x{target:x}"),
@@ -258,6 +275,7 @@ fn decode_arm64_word(
         let rt = w & 31;
         let off = sign_extend((w >> 5) & 0x7ffff, 19) * 4;
         let target = va.wrapping_add(off as u64);
+        *adrp_pages = [None; 32];
         return (
             if nz { "cbnz" } else { "cbz" }.into(),
             format!("{}, 0x{target:x}", a64_reg(rt, sf, false)),
@@ -349,22 +367,32 @@ fn decode_arm64_word(
             None,
         );
     }
-    if (w & 0x3b00_0000) == 0x3900_0000 {
+    if (w & 0x3f00_0000) == 0x3900_0000 {
         let size = (w >> 30) & 3;
         let opc = (w >> 22) & 3;
         let imm12 = ((w >> 10) & 0xfff) << size;
         let rn = (w >> 5) & 31;
         let rt = w & 31;
-        let sf = size == 3;
-        let is_load = (opc & 1) != 0;
-        let mnem = match (size, is_load) {
-            (0, true) => "ldrb",
-            (0, false) => "strb",
-            (1, true) => "ldrh",
-            (1, false) => "strh",
-            (_, true) => "ldr",
-            (_, false) => "str",
+        let is_load = opc != 0;
+        let sf = (size == 3) || (opc == 2);
+        let mnem = match (size, opc) {
+            (0, 0) => "strb",
+            (0, 1) => "ldrb",
+            (0, 2) | (0, 3) => "ldrsb",
+            (1, 0) => "strh",
+            (1, 1) => "ldrh",
+            (1, 2) | (1, 3) => "ldrsh",
+            (2, 0) => "str",
+            (2, 1) => "ldr",
+            (2, 2) => "ldrsw",
+            (3, 0) => "str",
+            (3, 1) => "ldr",
+            (3, 2) => "prfm",
+            _ => "dw",
         };
+        if mnem == "dw" {
+            return ("dw".into(), format!("0x{w:08x}"), None, None);
+        }
         let note = if is_load {
             adrp_pages[rn as usize].map(|pg| {
                 let target = pg.wrapping_add(u64::from(imm12));
@@ -377,7 +405,7 @@ fn decode_arm64_word(
         } else {
             None
         };
-        if is_load && (rt as usize) < 31 {
+        if is_load && mnem != "prfm" && (rt as usize) < 31 {
             adrp_pages[rt as usize] = None;
         }
         let off_str = if imm12 == 0 {
@@ -392,7 +420,7 @@ fn decode_arm64_word(
             None,
         );
     }
-    if (w & 0x3a00_0000) == 0x2800_0000 {
+    if (w & 0x3e00_0000) == 0x2800_0000 {
         let sf = (w >> 31) != 0;
         let is_load = ((w >> 22) & 1) != 0;
         let mode = (w >> 23) & 3;
@@ -511,10 +539,11 @@ pub fn build_entry_cfg(insns: &[DisasmInsn]) -> Option<EntryCfg> {
             if let Some(t) = last.branch_target {
                 if let Some(&t_idx) = va_to_idx.get(&t) {
                     if let Some(&dst_bid) = start_idx_to_block.get(&t_idx) {
+                        let kind = if t <= last.va { "backedge" } else { "jump" };
                         edges.push(CfgEdge {
                             from: bid,
                             to: dst_bid,
-                            kind: "jump".into(),
+                            kind: kind.into(),
                         });
                     }
                 }
@@ -523,10 +552,11 @@ pub fn build_entry_cfg(insns: &[DisasmInsn]) -> Option<EntryCfg> {
             if let Some(t) = last.branch_target {
                 if let Some(&t_idx) = va_to_idx.get(&t) {
                     if let Some(&dst_bid) = start_idx_to_block.get(&t_idx) {
+                        let kind = if t <= last.va { "backedge" } else { "branch_taken" };
                         edges.push(CfgEdge {
                             from: bid,
                             to: dst_bid,
-                            kind: "branch".into(),
+                            kind: kind.into(),
                         });
                     }
                 }
@@ -610,7 +640,7 @@ fn decode_modrm(slice: &[u8], pref: Prefixes, op_size: u8, is_64: bool) -> Optio
         });
     }
 
-    let addr_regs = if is_64 { &REGS64 } else { &REGS32 };
+    let addr_regs = if is_64 && !pref.addr_size { &REGS64 } else { &REGS32 };
     let seg_prefix = pref.seg.map(|s| format!("{s}:")).unwrap_or_default();
     let size_lbl = ptr_prefix(op_size);
     let mut rip_disp = None;
@@ -796,7 +826,8 @@ fn decode_one(
     while off < slice.len() && off < 4 {
         match slice[off] {
             0x66 => pref.op_size = true,
-            0x67 | 0xf0 => {}
+            0x67 => pref.addr_size = true,
+            0xf0 => {}
             0xf2 => pref.rep_f2 = true,
             0xf3 => pref.rep_f3 = true,
             0x26 => pref.seg = Some("es"),
@@ -900,7 +931,12 @@ fn decode_one(
                 Some((off + 2, "push".into(), format!("0x{imm:x}"), None, None))
             } else {
                 let imm = read_i32(slice, off)?;
-                Some((off + 4, "push".into(), format!("0x{:x}", imm as u32), None, None))
+                let imm_str = if is_64 && imm < 0 {
+                    format_signed_hex(i64::from(imm))
+                } else {
+                    format!("0x{:x}", imm as u32)
+                };
+                Some((off + 4, "push".into(), imm_str, None, None))
             }
         }
         0x6a => {
@@ -1113,13 +1149,22 @@ fn decode_one(
         0xc6 | 0xc7 => {
             let sz = if op == 0xc6 { 1 } else { def_op_size };
             let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
+            if (m.reg & 7) != 0 {
+                return None;
+            }
             let imm_off = off + m.len;
             let (imm_str, imm_len) = if op == 0xc6 {
                 (format!("0x{:x}", *slice.get(imm_off)?), 1)
             } else if pref.op_size && !pref.rex_w {
                 (format!("0x{:x}", read_u16(slice, imm_off)?), 2)
             } else {
-                (format!("0x{:x}", read_i32(slice, imm_off)? as u32), 4)
+                let imm = read_i32(slice, imm_off)?;
+                let s = if pref.rex_w && imm < 0 {
+                    format_signed_hex(i64::from(imm))
+                } else {
+                    format!("0x{:x}", imm as u32)
+                };
+                (s, 4)
             };
             let len = imm_off + imm_len;
             let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map);
@@ -1137,7 +1182,13 @@ fn decode_one(
                     } else if pref.op_size && !pref.rex_w {
                         (format!("0x{:x}", read_u16(slice, imm_off)?), 2)
                     } else {
-                        (format!("0x{:x}", read_i32(slice, imm_off)? as u32), 4)
+                        let imm = read_i32(slice, imm_off)?;
+                        let s = if pref.rex_w && imm < 0 {
+                            format_signed_hex(i64::from(imm))
+                        } else {
+                            format!("0x{:x}", imm as u32)
+                        };
+                        (s, 4)
                     };
                     Some((imm_off + imm_len, "test".into(), format!("{}, {imm_str}", m.rm_str), None, None))
                 }
@@ -1191,9 +1242,15 @@ fn decode_one(
                     Some((len, mnem.into(), format!("xmm{}, {}", m.reg & 15, m.rm_str), None, None))
                 }
                 0xef => {
-                    let m = decode_modrm(&slice[off..], pref, 16, is_64)?;
+                    let op_sz = if pref.op_size { 16 } else { 8 };
+                    let m = decode_modrm(&slice[off..], pref, op_sz, is_64)?;
                     let len = off + m.len;
-                    Some((len, "pxor".into(), format!("xmm{}, {}", m.reg & 15, m.rm_str), None, None))
+                    let lhs = if pref.op_size {
+                        format!("xmm{}", m.reg & 15)
+                    } else {
+                        format!("mm{}", m.reg & 7)
+                    };
+                    Some((len, "pxor".into(), format!("{lhs}, {}", m.rm_str), None, None))
                 }
                 0x80..=0x8f => {
                     let rel = read_i32(slice, off)?;
