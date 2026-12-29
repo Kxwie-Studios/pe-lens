@@ -1,9 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::clr::{parse_clr, ClrInfo};
-use crate::disasm::{build_entry_cfg, disassemble_arm64, disassemble_entry_with_iat, DisasmInsn, EntryCfg};
+use crate::crypto::CryptoFinding;
+use crate::disasm::{
+    build_entry_cfg, disassemble_arm64_with_symbols, disassemble_entry_with_symbols, DisasmInsn,
+    EntryCfg,
+};
 use crate::entropy::{blake3_hex, encode_hex, md5_hex, peak_window_entropy, shannon_entropy};
 
 const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
@@ -92,6 +97,7 @@ pub struct PeInfo {
     pub pdb_age: Option<u32>,
     pub clr: Option<ClrInfo>,
     pub authenticode_size: u32,
+    pub authentihash: Option<String>,
     pub authenticode: Option<AuthenticodeInfo>,
     pub resources: Option<ResourceSummary>,
     pub overlay: Option<OverlayInfo>,
@@ -243,6 +249,29 @@ pub struct OverlayInfo {
     pub size: usize,
     pub entropy: f64,
     pub location: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eof_offset: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eof_size: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct XrefEntry {
+    pub from_rva: u32,
+    pub from_va: u64,
+    pub kind: String,
+    pub section: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function_rva: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function_name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SymbolContext {
+    pub iat_map: BTreeMap<u64, String>,
+    pub sym_map: BTreeMap<u64, String>,
+    pub all_functions: Vec<PeFunctionEntry>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -467,27 +496,6 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         &mut iat_map,
     );
 
-    let entry_slice = entry_off.map(|off| section_clamped_slice(data, &sections, off, 512));
-    let entry_disasm = match machine_raw {
-        0x8664 | 0x014c => entry_slice
-            .map(|slice| {
-                disassemble_entry_with_iat(
-                    slice,
-                    entry_point_rva,
-                    image_base,
-                    machine_raw == 0x8664,
-                    64,
-                    &iat_map,
-                )
-            })
-            .unwrap_or_default(),
-        0xaa64 => entry_slice
-            .map(|slice| disassemble_arm64(slice, entry_point_rva, image_base, 64, &iat_map))
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    };
-    let entry_cfg = build_entry_cfg(&entry_disasm);
-
     let total_imports = imports.iter().map(|d| d.functions.len()).sum();
     let total_delay_imports = delay_imports.iter().map(|d| d.functions.len()).sum();
     let imphash = compute_imphash(&imports);
@@ -501,7 +509,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         is_pe64,
         image_base,
     );
-    let (functions, total_functions) = parse_functions(
+    let (functions, total_functions) = parse_functions_capped(
         data,
         &sections,
         headers_size,
@@ -511,12 +519,71 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         image_base,
         &exports,
         &tls_callbacks,
+        Some(500),
     );
+    let mut entry_sym_map = BTreeMap::new();
+    for f in &functions {
+        if let Some(ref name) = f.name {
+            entry_sym_map.insert(image_base.wrapping_add(u64::from(f.rva)), format!("fn:{name}"));
+        }
+    }
+    populate_data_string_symbols(data, &sections, image_base, &mut entry_sym_map, 2048);
+
+    let entry_func_end = functions
+        .iter()
+        .find(|f| f.end_rva > f.rva && entry_point_rva >= f.rva && entry_point_rva < f.end_rva)
+        .map(|f| (f.end_rva - entry_point_rva) as usize);
+    let entry_slice = entry_off.map(|off| {
+        let limit = entry_func_end.map_or(512, |len| len.min(512));
+        section_clamped_slice(data, &sections, off, limit)
+    });
+    let entry_disasm = match machine_raw {
+        0x8664 | 0x014c => entry_slice
+            .map(|slice| {
+                disassemble_entry_with_symbols(
+                    slice,
+                    entry_point_rva,
+                    image_base,
+                    machine_raw == 0x8664,
+                    64,
+                    &iat_map,
+                    &entry_sym_map,
+                )
+            })
+            .unwrap_or_default(),
+        0xaa64 => entry_slice
+            .map(|slice| {
+                disassemble_arm64_with_symbols(
+                    slice,
+                    entry_point_rva,
+                    image_base,
+                    64,
+                    &iat_map,
+                    &entry_sym_map,
+                )
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let entry_cfg = build_entry_cfg(&entry_disasm);
     let debug_info = parse_debug_dir(data, &sections, headers_size, dirs.get(DIR_DEBUG).copied());
     let load_config = parse_load_config(data, &sections, headers_size, dirs.get(DIR_LOAD_CONFIG).copied(), is_pe64);
     let resources = parse_resources(data, &sections, headers_size, dirs.get(DIR_RESOURCE).copied());
     let authenticode = parse_authenticode(data, dirs.get(DIR_SECURITY).copied());
     let authenticode_size = dirs.get(DIR_SECURITY).map_or(0, |d| d.size);
+    let sec_dd_off = if max_dirs > DIR_SECURITY {
+        Some(dd_off + DIR_SECURITY * 8)
+    } else {
+        None
+    };
+    let authentihash = compute_authentihash(
+        data,
+        opt_off + 64,
+        sec_dd_off,
+        headers_size,
+        &sections,
+        dirs.get(DIR_SECURITY).copied(),
+    );
     let clr = dirs.get(DIR_COM_DESCRIPTOR).and_then(|d| {
         parse_clr(data, d.rva, d.size, |rva| rva_to_offset(rva, &sections, headers_size))
     });
@@ -562,16 +629,18 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
     });
 
     let overlay = if let Some((gap_off, gap)) = pre_auth_gap {
-        let loc = if data.len() > pe_image_end {
-            "pre-authenticode+eof"
+        let (loc, eof_offset, eof_size) = if data.len() > pe_image_end {
+            ("pre-authenticode+eof", Some(pe_image_end), Some(data.len() - pe_image_end))
         } else {
-            "pre-authenticode"
+            ("pre-authenticode", None, None)
         };
         Some(OverlayInfo {
             offset: gap_off,
             size: gap.len(),
             entropy: shannon_entropy(gap),
             location: loc.into(),
+            eof_offset,
+            eof_size,
         })
     } else if data.len() > pe_image_end {
         let ov = &data[pe_image_end..];
@@ -580,6 +649,8 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
             size: ov.len(),
             entropy: shannon_entropy(ov),
             location: "eof".into(),
+            eof_offset: None,
+            eof_size: None,
         })
     } else {
         None
@@ -637,6 +708,7 @@ pub fn parse_pe(data: &[u8]) -> Result<PeInfo, PeError> {
         pdb_age: debug_info.pdb_age,
         clr,
         authenticode_size,
+        authentihash,
         authenticode,
         resources,
         overlay,
@@ -800,21 +872,112 @@ fn parse_rich_header(data: &[u8], pe_offset: usize) -> Option<RichHeader> {
     })
 }
 
+fn compute_authentihash(
+    data: &[u8],
+    checksum_off: usize,
+    sec_dd_off: Option<usize>,
+    headers_size: usize,
+    sections: &[SectionInfo],
+    cert_dir: Option<DataDirectory>,
+) -> Option<String> {
+    if checksum_off + 4 > data.len() {
+        return None;
+    }
+    let hdr_end = headers_size.min(data.len());
+    if hdr_end < checksum_off + 4 {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(&data[..checksum_off]);
+    if let Some(sdd) = sec_dd_off {
+        if sdd >= checksum_off + 4 && sdd + 8 <= hdr_end {
+            hasher.update(&data[checksum_off + 4..sdd]);
+            hasher.update(&data[sdd + 8..hdr_end]);
+        } else {
+            hasher.update(&data[checksum_off + 4..hdr_end]);
+        }
+    } else {
+        hasher.update(&data[checksum_off + 4..hdr_end]);
+    }
+
+    let mut ordered: Vec<&SectionInfo> = sections.iter().filter(|s| s.raw_size > 0).collect();
+    ordered.sort_by_key(|s| s.raw_offset);
+    let mut sum_hashed = hdr_end;
+    for sec in ordered {
+        let start = (sec.raw_offset as usize).min(data.len());
+        let end = start.saturating_add(sec.raw_size as usize).min(data.len());
+        if end > start {
+            hasher.update(&data[start..end]);
+            sum_hashed = sum_hashed.saturating_add(end - start);
+        }
+    }
+
+    let cert_range = cert_dir
+        .filter(|d| d.rva > 0 && d.size > 0)
+        .map(|d| {
+            let s = (d.rva as usize).min(data.len());
+            let e = s.saturating_add(d.size as usize).min(data.len());
+            (s, e)
+        });
+
+    if let Some((cs, ce)) = cert_range {
+        if sum_hashed < cs {
+            hasher.update(&data[sum_hashed..cs]);
+        }
+        if ce < data.len() {
+            let tail_start = sum_hashed.max(ce);
+            if tail_start < data.len() {
+                hasher.update(&data[tail_start..]);
+            }
+        }
+    } else if sum_hashed < data.len() {
+        hasher.update(&data[sum_hashed..]);
+    }
+
+    let digest = hasher.finalize();
+    Some(encode_hex(&digest))
+}
+
 fn rich_product_name(prod_id: u16) -> &'static str {
     match prod_id {
         0x0001 => "Import0",
+        0x0002 => "Linker510",
+        0x0003 => "Cvtomf510",
         0x0004 => "Linker600",
+        0x0005 => "Cvtomf600",
+        0x0006 => "Cvtres500",
         0x000a => "Masm613",
+        0x000b => "Utc1200_C",
+        0x000c => "Utc1200_CPP",
+        0x005d => "Import0_VS2003",
+        0x005e => "Linker710",
+        0x0060 => "Utc1310_C",
+        0x0061 => "Utc1310_CPP",
+        0x0078 => "Linker800",
+        0x0083 => "Utc1400_C",
+        0x0084 => "Utc1400_CPP",
+        0x0091 => "Linker900",
         0x0093 => "Import0_VS2008",
+        0x0094 => "Utc1500_C",
+        0x0095 => "Utc1500_CPP",
+        0x009d => "Linker1000",
         0x00aa => "Utc1600_C",
         0x00ab => "Utc1600_CPP",
+        0x00c7 => "Linker1100",
         0x00c9 => "Masm1100",
+        0x00ca => "Utc1700_C",
+        0x00cb => "Utc1700_CPP",
+        0x00dc => "Linker1200",
+        0x00dd => "Masm1200",
         0x00df => "Utc1800_C",
         0x00e0 => "Utc1800_CPP",
+        0x00e1 => "Utc1800_C_LTCG",
+        0x00e2 => "Utc1800_CPP_LTCG",
         0x00f0 => "Implib1400",
         0x00f1 => "Export1400",
         0x00f2 => "Linker1400",
         0x00f3 => "Cvtres1400",
+        0x00f4 => "Masm1400",
         0x00fd => "Implib1400",
         0x00fe => "Cvtres1400",
         0x00ff => "Masm1400",
@@ -834,6 +997,44 @@ fn rich_product_name(prod_id: u16) -> &'static str {
         0x010d => "Utc1920_CPP_LTCG",
         0x010e => "Utc1930_C",
         0x010f => "Utc1930_CPP",
+        0x0110 => "Utc1930_C_LTCG",
+        0x0111 => "Utc1930_CPP_LTCG",
+        0x0112 => "Utc1930_POGO_I_C",
+        0x0113 => "Utc1930_POGO_I_CPP",
+        0x0114 => "Utc1930_POGO_O_C",
+        0x0115 => "Utc1930_POGO_O_CPP",
+        0x0116 => "Masm1420",
+        0x0117 => "Linker1420",
+        0x0118 => "Implib1420",
+        0x0119 => "Export1420",
+        0x011a => "Cvtres1420",
+        0x011b => "AliasObj1420",
+        0x011c => "Cvtpgd1420",
+        0x011d => "Utc1930_C_VS2022",
+        0x011e => "Utc1930_CPP_VS2022",
+        0x011f => "Utc1930_C_LTCG_VS2022",
+        0x0120 => "Utc1930_CPP_LTCG_VS2022",
+        0x0121 => "Utc1930_POGO_I_C_VS2022",
+        0x0122 => "Utc1930_POGO_I_CPP_VS2022",
+        0x0123 => "Utc1930_POGO_O_C_VS2022",
+        0x0124 => "Utc1930_POGO_O_CPP_VS2022",
+        0x0125 => "Masm1430",
+        0x0126 => "Linker1430",
+        0x0127 => "Implib1430",
+        0x0128 => "Export1430",
+        0x0129 => "Cvtres1430",
+        0x012a => "AliasObj1430",
+        0x012b => "Cvtpgd1430",
+        0x012c => "Utc1940_C",
+        0x012d => "Utc1940_CPP",
+        0x012e => "Utc1940_C_LTCG",
+        0x012f => "Utc1940_CPP_LTCG",
+        0x0130 => "Masm1440",
+        0x0131 => "Linker1440",
+        0x0132 => "Implib1440",
+        0x0133 => "Export1440",
+        0x0134 => "Cvtres1440",
+        0x0135 => "AliasObj1440",
         _ => "MSVC_Tool",
     }
 }
@@ -1508,7 +1709,6 @@ fn parse_authenticode(data: &[u8], dir: Option<DataDirectory>) -> Option<Authent
         i += 1;
     }
 
-    // Prefer non-CA leaf CNs first (in X.509 Issuer appears before Subject inside a Certificate)
     let mut hints = Vec::new();
     for s in cn_hints.iter().rev() {
         let low = s.to_ascii_lowercase();
@@ -1566,7 +1766,7 @@ fn section_clamped_slice<'a>(data: &'a [u8], sections: &[SectionInfo], off: usiz
 }
 
 #[allow(clippy::too_many_arguments)]
-fn parse_functions(
+fn parse_functions_capped(
     data: &[u8],
     sections: &[SectionInfo],
     headers_size: usize,
@@ -1576,9 +1776,11 @@ fn parse_functions(
     image_base: u64,
     exports: &ExportInfo,
     tls_callbacks: &[u64],
+    cap: Option<usize>,
 ) -> (Vec<PeFunctionEntry>, usize) {
     let mut by_rva: BTreeMap<u32, PeFunctionEntry> = BTreeMap::new();
     let mut total_pdata = 0usize;
+    let pdata_cap = cap.map(|c| c.saturating_sub(50));
 
     if let Some(d) = dir {
         if d.rva != 0 && d.size > 0 {
@@ -1594,7 +1796,8 @@ fn parse_functions(
                             continue;
                         }
                         total_pdata += 1;
-                        if by_rva.len() < 450 {
+                        let is_ep = entry_point_rva != 0 && begin <= entry_point_rva && entry_point_rva < end_rva;
+                        if is_ep || pdata_cap.map_or(true, |lim| by_rva.len() < lim) {
                             by_rva.entry(begin).or_insert(PeFunctionEntry {
                                 rva: begin,
                                 end_rva,
@@ -1619,10 +1822,12 @@ fn parse_functions(
                         } else {
                             0
                         };
-                        if by_rva.len() < 450 {
+                        let end_rva = begin.saturating_add(packed_len);
+                        let is_ep = entry_point_rva != 0 && begin <= entry_point_rva && entry_point_rva < end_rva;
+                        if is_ep || pdata_cap.map_or(true, |lim| by_rva.len() < lim) {
                             by_rva.entry(begin).or_insert(PeFunctionEntry {
                                 rva: begin,
-                                end_rva: begin.saturating_add(packed_len),
+                                end_rva,
                                 size: packed_len,
                                 name: None,
                                 kind: "pdata".into(),
@@ -1662,7 +1867,8 @@ fn parse_functions(
         }
     }
 
-    for exp in exports.entries.iter().take(256) {
+    let export_iter = exports.entries.iter().take(if cap.is_some() { 256 } else { usize::MAX });
+    for exp in export_iter {
         if exp.rva == 0 || exp.forwarder.is_some() {
             continue;
         }
@@ -1677,7 +1883,7 @@ fn parse_functions(
             if existing.kind == "pdata" {
                 existing.kind = "export".into();
             }
-        } else if by_rva.len() < 500 {
+        } else if cap.map_or(true, |lim| by_rva.len() < lim) {
             by_rva.insert(
                 exp.rva,
                 PeFunctionEntry {
@@ -1692,23 +1898,125 @@ fn parse_functions(
     }
 
     let total = total_pdata.max(by_rva.len());
-    (by_rva.into_values().take(500).collect(), total)
+    let list = match cap {
+        Some(lim) => {
+            let mut out: Vec<PeFunctionEntry> = Vec::with_capacity(lim.min(by_rva.len()));
+            if entry_point_rva != 0 {
+                if let Some(ep) = by_rva.remove(&entry_point_rva) {
+                    out.push(ep);
+                }
+            }
+            for f in by_rva.into_values() {
+                if out.len() >= lim {
+                    break;
+                }
+                out.push(f);
+            }
+            out.sort_by_key(|f| f.rva);
+            out
+        }
+        None => by_rva.into_values().collect(),
+    };
+    (list, total)
 }
 
-pub fn disassemble_rva(
+fn machine_code_from_name(name: &str) -> u16 {
+    match name {
+        "x86_64" => 0x8664,
+        "x86" => 0x014c,
+        "ARM64" => 0xaa64,
+        "ARMNT" => 0x01c4,
+        _ => 0,
+    }
+}
+
+pub fn parse_all_functions(data: &[u8], pe: &PeInfo) -> Vec<PeFunctionEntry> {
+    let exc_dir = pe
+        .data_directories
+        .iter()
+        .find(|d| d.index == DIR_EXCEPTION)
+        .map(|d| DataDirectory { rva: d.rva, size: d.size });
+    let (all, _) = parse_functions_capped(
+        data,
+        &pe.sections,
+        pe.headers_size,
+        exc_dir,
+        machine_code_from_name(&pe.machine),
+        pe.entry_point_rva,
+        pe.image_base,
+        &pe.exports,
+        &pe.tls_callbacks,
+        None,
+    );
+    all
+}
+
+fn populate_data_string_symbols(
+    data: &[u8],
+    sections: &[SectionInfo],
+    image_base: u64,
+    sym_map: &mut BTreeMap<u64, String>,
+    max_entries: usize,
+) {
+    let mut added = 0usize;
+    for sec in sections {
+        if sec.is_executable || sec.raw_size == 0 || sec.name == ".rsrc" || sec.name == ".reloc" {
+            continue;
+        }
+        let start = (sec.raw_offset as usize).min(data.len());
+        let end = start.saturating_add((sec.raw_size as usize).min(2 * 1024 * 1024)).min(data.len());
+        let slice = &data[start..end];
+
+        let mut i = 0usize;
+        while i < slice.len() && added < max_entries {
+            if (0x20..=0x7e).contains(&slice[i]) {
+                let run_start = i;
+                while i < slice.len() && (0x20..=0x7e).contains(&slice[i]) && (i - run_start) < 96 {
+                    i += 1;
+                }
+                let run_len = i - run_start;
+                if run_len >= 4 && (i >= slice.len() || slice[i] == 0) {
+                    if let Ok(text) = std::str::from_utf8(&slice[run_start..i]) {
+                        let preview: String = text.chars().take(48).collect();
+                        let va = image_base
+                            .wrapping_add(u64::from(sec.virtual_address))
+                            .wrapping_add(run_start as u64);
+                        sym_map.entry(va).or_insert_with(|| format!("str:\"{preview}\""));
+                        added += 1;
+                    }
+                }
+            }
+            i += 1;
+        }
+
+        let mut j = 0usize;
+        while j + 8 <= slice.len() && added < max_entries {
+            if slice[j + 1] == 0 && (0x20..=0x7e).contains(&slice[j]) {
+                let run_start = j;
+                let mut wide = String::new();
+                while j + 1 < slice.len() && slice[j + 1] == 0 && (0x20..=0x7e).contains(&slice[j]) && wide.len() < 48 {
+                    wide.push(slice[j] as char);
+                    j += 2;
+                }
+                if wide.len() >= 4 && (j + 1 >= slice.len() || (slice[j] == 0 && slice[j + 1] == 0)) {
+                    let va = image_base
+                        .wrapping_add(u64::from(sec.virtual_address))
+                        .wrapping_add(run_start as u64);
+                    sym_map.entry(va).or_insert_with(|| format!("wstr:\"{wide}\""));
+                    added += 1;
+                }
+            } else {
+                j += 2;
+            }
+        }
+    }
+}
+
+pub fn build_symbol_context(
     data: &[u8],
     pe: &PeInfo,
-    rva: u32,
-    max_insns: usize,
-) -> Result<(Vec<DisasmInsn>, Option<EntryCfg>), String> {
-    let off = rva_to_offset(rva, &pe.sections, pe.headers_size)
-        .ok_or_else(|| format!("RVA 0x{rva:x} does not map to file bytes"))?;
-    let max_bytes = (max_insns.clamp(1, 256)) * 16;
-    let slice = section_clamped_slice(data, &pe.sections, off, max_bytes);
-    if slice.is_empty() {
-        return Err(format!("No code bytes at RVA 0x{rva:x}"));
-    }
-
+    crypto_constants: &[CryptoFinding],
+) -> SymbolContext {
     let mut iat_map = BTreeMap::new();
     let is_pe64 = pe.format == "PE32+";
     if let Some(imp_dir) = pe.data_directories.iter().find(|d| d.index == DIR_IMPORT) {
@@ -1734,15 +2042,298 @@ pub fn disassemble_rva(
         );
     }
 
+    let all_functions = parse_all_functions(data, pe);
+    let mut sym_map = BTreeMap::new();
+    for f in &all_functions {
+        if let Some(ref name) = f.name {
+            sym_map.insert(pe.image_base.wrapping_add(u64::from(f.rva)), format!("fn:{name}"));
+        }
+    }
+    for c in crypto_constants {
+        if let Some(rva) = c.rva {
+            sym_map.insert(
+                pe.image_base.wrapping_add(u64::from(rva)),
+                format!("crypto:{} ({})", c.algorithm, c.constant),
+            );
+        }
+    }
+    populate_data_string_symbols(data, &pe.sections, pe.image_base, &mut sym_map, 8192);
+
+    SymbolContext {
+        iat_map,
+        sym_map,
+        all_functions,
+    }
+}
+
+fn find_enclosing_function(
+    functions: &[PeFunctionEntry],
+    rva: u32,
+) -> Option<&PeFunctionEntry> {
+    let idx = functions.partition_point(|f| f.rva <= rva);
+    if idx == 0 {
+        return None;
+    }
+    let cand = &functions[idx - 1];
+    if cand.rva == rva || (cand.end_rva > cand.rva && rva >= cand.rva && rva < cand.end_rva) {
+        Some(cand)
+    } else {
+        None
+    }
+}
+
+pub fn disassemble_rva_with_context(
+    data: &[u8],
+    pe: &PeInfo,
+    ctx: &SymbolContext,
+    rva: u32,
+    max_insns: usize,
+) -> Result<(Vec<DisasmInsn>, Option<EntryCfg>), String> {
+    let off = rva_to_offset(rva, &pe.sections, pe.headers_size)
+        .ok_or_else(|| format!("RVA 0x{rva:x} does not map to file bytes"))?;
     let cap = max_insns.clamp(1, 256);
+    let mut max_bytes = cap * 16;
+    if let Some(func) = find_enclosing_function(&ctx.all_functions, rva) {
+        if func.end_rva > rva {
+            max_bytes = max_bytes.min((func.end_rva - rva) as usize);
+        }
+    }
+    let slice = section_clamped_slice(data, &pe.sections, off, max_bytes);
+    if slice.is_empty() {
+        return Err(format!("No code bytes at RVA 0x{rva:x}"));
+    }
+
     let insns = match pe.machine.as_str() {
-        "x86_64" => disassemble_entry_with_iat(slice, rva, pe.image_base, true, cap, &iat_map),
-        "x86" => disassemble_entry_with_iat(slice, rva, pe.image_base, false, cap, &iat_map),
-        "ARM64" => disassemble_arm64(slice, rva, pe.image_base, cap, &iat_map),
+        "x86_64" => disassemble_entry_with_symbols(
+            slice,
+            rva,
+            pe.image_base,
+            true,
+            cap,
+            &ctx.iat_map,
+            &ctx.sym_map,
+        ),
+        "x86" => disassemble_entry_with_symbols(
+            slice,
+            rva,
+            pe.image_base,
+            false,
+            cap,
+            &ctx.iat_map,
+            &ctx.sym_map,
+        ),
+        "ARM64" => disassemble_arm64_with_symbols(
+            slice,
+            rva,
+            pe.image_base,
+            cap,
+            &ctx.iat_map,
+            &ctx.sym_map,
+        ),
         other => return Err(format!("Disassembly unsupported for architecture '{other}'")),
     };
     let cfg = build_entry_cfg(&insns);
     Ok((insns, cfg))
+}
+
+pub fn disassemble_rva(
+    data: &[u8],
+    pe: &PeInfo,
+    rva: u32,
+    max_insns: usize,
+) -> Result<(Vec<DisasmInsn>, Option<EntryCfg>), String> {
+    let ctx = build_symbol_context(data, pe, &[]);
+    disassemble_rva_with_context(data, pe, &ctx, rva, max_insns)
+}
+
+pub fn find_code_xrefs(
+    data: &[u8],
+    pe: &PeInfo,
+    target_rva: u32,
+    functions: &[PeFunctionEntry],
+    max_hits: usize,
+) -> Vec<XrefEntry> {
+    let mut hits = Vec::new();
+    let mut seen_rva = BTreeSet::new();
+    let cap = max_hits.clamp(1, 256);
+
+    let push_hit = |hits: &mut Vec<XrefEntry>,
+                    seen: &mut BTreeSet<u32>,
+                    from_rva: u32,
+                    kind: &str,
+                    sec_name: &str| {
+        if hits.len() >= cap || !seen.insert(from_rva) {
+            return;
+        }
+        let enc = find_enclosing_function(functions, from_rva);
+        hits.push(XrefEntry {
+            from_rva,
+            from_va: pe.image_base.wrapping_add(u64::from(from_rva)),
+            kind: kind.into(),
+            section: sec_name.into(),
+            function_rva: enc.map(|f| f.rva),
+            function_name: enc.and_then(|f| f.name.clone()),
+        });
+    };
+
+    for sec in &pe.sections {
+        if !sec.is_executable || sec.raw_size == 0 {
+            continue;
+        }
+        let start = (sec.raw_offset as usize).min(data.len());
+        let end = start
+            .saturating_add((sec.raw_size as usize).min(8 * 1024 * 1024))
+            .min(data.len());
+        let bytes = &data[start..end];
+        let base_rva = sec.virtual_address;
+
+        match pe.machine.as_str() {
+            "x86_64" => {
+                let mut i = 0usize;
+                while i + 5 <= bytes.len() && hits.len() < cap {
+                    let b = bytes[i];
+                    if b == 0xe8 || b == 0xe9 {
+                        let rel = i32::from_le_bytes([
+                            bytes[i + 1],
+                            bytes[i + 2],
+                            bytes[i + 3],
+                            bytes[i + 4],
+                        ]);
+                        let next_rva = base_rva.wrapping_add((i + 5) as u32);
+                        let dst = next_rva.wrapping_add(rel as u32);
+                        if dst == target_rva {
+                            let kind = if b == 0xe8 { "call" } else { "jmp" };
+                            push_hit(&mut hits, &mut seen_rva, base_rva.wrapping_add(i as u32), kind, &sec.name);
+                        }
+                    } else if b == 0x0f && i + 6 <= bytes.len() && (0x80..=0x8f).contains(&bytes[i + 1]) {
+                        let rel = i32::from_le_bytes([
+                            bytes[i + 2],
+                            bytes[i + 3],
+                            bytes[i + 4],
+                            bytes[i + 5],
+                        ]);
+                        let next_rva = base_rva.wrapping_add((i + 6) as u32);
+                        if next_rva.wrapping_add(rel as u32) == target_rva {
+                            push_hit(&mut hits, &mut seen_rva, base_rva.wrapping_add(i as u32), "jcc", &sec.name);
+                        }
+                    } else if i + 7 <= bytes.len()
+                        && matches!(b, 0x48 | 0x4c | 0x44 | 0x40)
+                        && matches!(bytes[i + 1], 0x8d | 0x8b | 0x89)
+                        && (bytes[i + 2] & 0xc7) == 0x05
+                    {
+                        let disp = i32::from_le_bytes([
+                            bytes[i + 3],
+                            bytes[i + 4],
+                            bytes[i + 5],
+                            bytes[i + 6],
+                        ]);
+                        let next_rva = base_rva.wrapping_add((i + 7) as u32);
+                        if next_rva.wrapping_add(disp as u32) == target_rva {
+                            let kind = match bytes[i + 1] {
+                                0x8d => "lea",
+                                0x8b => "read",
+                                _ => "write",
+                            };
+                            push_hit(&mut hits, &mut seen_rva, base_rva.wrapping_add(i as u32), kind, &sec.name);
+                        }
+                    } else if b == 0xff && i + 6 <= bytes.len() && matches!(bytes[i + 1], 0x15 | 0x25) {
+                        let disp = i32::from_le_bytes([
+                            bytes[i + 2],
+                            bytes[i + 3],
+                            bytes[i + 4],
+                            bytes[i + 5],
+                        ]);
+                        let next_rva = base_rva.wrapping_add((i + 6) as u32);
+                        if next_rva.wrapping_add(disp as u32) == target_rva {
+                            let kind = if bytes[i + 1] == 0x15 { "call_ind" } else { "jmp_ind" };
+                            push_hit(&mut hits, &mut seen_rva, base_rva.wrapping_add(i as u32), kind, &sec.name);
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            "x86" => {
+                let target_va = (pe.image_base.wrapping_add(u64::from(target_rva))) as u32;
+                let va_bytes = target_va.to_le_bytes();
+                let mut i = 0usize;
+                while i + 5 <= bytes.len() && hits.len() < cap {
+                    let b = bytes[i];
+                    if b == 0xe8 || b == 0xe9 {
+                        let rel = i32::from_le_bytes([
+                            bytes[i + 1],
+                            bytes[i + 2],
+                            bytes[i + 3],
+                            bytes[i + 4],
+                        ]);
+                        let next_rva = base_rva.wrapping_add((i + 5) as u32);
+                        if next_rva.wrapping_add(rel as u32) == target_rva {
+                            let kind = if b == 0xe8 { "call" } else { "jmp" };
+                            push_hit(&mut hits, &mut seen_rva, base_rva.wrapping_add(i as u32), kind, &sec.name);
+                        }
+                    } else if bytes[i..i + 4] == va_bytes && i > 0 {
+                        push_hit(&mut hits, &mut seen_rva, base_rva.wrapping_add((i - 1) as u32), "imm32", &sec.name);
+                    }
+                    i += 1;
+                }
+            }
+            "ARM64" => {
+                let mut adrp_pages: [Option<u32>; 32] = [None; 32];
+                let mut i = 0usize;
+                while i + 4 <= bytes.len() && hits.len() < cap {
+                    let w = u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+                    let cur_rva = base_rva.wrapping_add(i as u32);
+                    if (w & 0x7c00_0000) == 0x1400_0000 {
+                        let raw_off = (w & 0x03ff_ffff) as i32;
+                        let signed = ((raw_off << 6) >> 6) * 4;
+                        if cur_rva.wrapping_add(signed as u32) == target_rva {
+                            let kind = if (w >> 31) != 0 { "bl" } else { "b" };
+                            push_hit(&mut hits, &mut seen_rva, cur_rva, kind, &sec.name);
+                        }
+                    } else if (w & 0x9f00_0000) == 0x9000_0000 {
+                        let rd = (w & 31) as usize;
+                        let immhi = (w >> 5) & 0x7ffff;
+                        let immlo = (w >> 29) & 3;
+                        let raw = ((immhi << 2) | immlo) as i32;
+                        let signed = (raw << 11) >> 11;
+                        let page = (cur_rva & !0xfff).wrapping_add((signed << 12) as u32);
+                        if rd < 31 {
+                            adrp_pages[rd] = Some(page);
+                        }
+                    } else if (w & 0x1f00_0000) == 0x1100_0000 && (w >> 31) != 0 && ((w >> 30) & 1) == 0 {
+                        let rn = ((w >> 5) & 31) as usize;
+                        let rd = (w & 31) as usize;
+                        let sh = ((w >> 22) & 1) != 0;
+                        let imm12 = ((w >> 10) & 0xfff) << if sh { 12 } else { 0 };
+                        if let Some(pg) = adrp_pages[rn] {
+                            if pg.wrapping_add(imm12) == target_rva {
+                                push_hit(&mut hits, &mut seen_rva, cur_rva, "adrp+add", &sec.name);
+                            }
+                        }
+                        if rd < 31 {
+                            adrp_pages[rd] = None;
+                        }
+                    } else if (w & 0x3f00_0000) == 0x3900_0000 && ((w >> 22) & 3) != 0 {
+                        let rn = ((w >> 5) & 31) as usize;
+                        let rt = (w & 31) as usize;
+                        let size = (w >> 30) & 3;
+                        let imm12 = ((w >> 10) & 0xfff) << size;
+                        if let Some(pg) = adrp_pages[rn] {
+                            if pg.wrapping_add(imm12) == target_rva {
+                                push_hit(&mut hits, &mut seen_rva, cur_rva, "adrp+ldr", &sec.name);
+                            }
+                        }
+                        if rt < 31 {
+                            adrp_pages[rt] = None;
+                        }
+                    }
+                    i += 4;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    hits
 }
 
 fn parse_resources(

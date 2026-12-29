@@ -9,9 +9,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::diff::{diff_reports, diff_reports_with_bytes};
 use crate::entropy::encode_hex;
 use crate::html_ui::render_html_session;
-use crate::pe::{disassemble_rva, offset_to_rva, rva_to_offset_pe, section_for_offset};
+use crate::pe::{
+    build_symbol_context, disassemble_rva_with_context, find_code_xrefs, offset_to_rva,
+    rva_to_offset_pe, section_for_offset, SymbolContext,
+};
 use crate::{analyze_bytes, AnalysisReport, AnalyzeOptions};
 
 const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
@@ -26,6 +30,7 @@ pub struct SessionState {
     reports: HashMap<String, AnalysisReport>,
     report_order: VecDeque<String>,
     raw_bytes: HashMap<String, Arc<Vec<u8>>>,
+    contexts: HashMap<String, Arc<SymbolContext>>,
     raw_order: VecDeque<String>,
     raw_total: usize,
 }
@@ -39,9 +44,13 @@ impl SessionState {
             while self.report_order.len() >= MAX_REPORTS {
                 if let Some(evict) = self.report_order.pop_front() {
                     self.reports.remove(&evict);
+                    self.contexts.remove(&evict);
                 }
             }
         }
+        let ctx_opt = raw
+            .as_ref()
+            .map(|bytes| Arc::new(build_symbol_context(bytes, &report.pe, &report.crypto_constants)));
         self.reports.insert(sha.clone(), report);
         self.report_order.push_back(sha.clone());
 
@@ -49,6 +58,7 @@ impl SessionState {
             if let Some(old) = self.raw_bytes.remove(&sha) {
                 self.raw_total = self.raw_total.saturating_sub(old.len());
                 self.raw_order.retain(|k| k != &sha);
+                self.contexts.remove(&sha);
             }
             let len = bytes.len();
             while self.raw_order.len() >= MAX_RAW_FILES
@@ -58,11 +68,15 @@ impl SessionState {
                     if let Some(removed) = self.raw_bytes.remove(&evict) {
                         self.raw_total = self.raw_total.saturating_sub(removed.len());
                     }
+                    self.contexts.remove(&evict);
                 }
             }
             if len <= MAX_RAW_TOTAL_BYTES {
                 self.raw_total = self.raw_total.saturating_add(len);
                 self.raw_bytes.insert(sha.clone(), Arc::new(bytes));
+                if let Some(ctx) = ctx_opt {
+                    self.contexts.insert(sha.clone(), ctx);
+                }
                 self.raw_order.push_back(sha);
             }
         }
@@ -287,7 +301,7 @@ fn handle_connection_internal(
     }
 
     if method == "GET" && (target == "/" || target.starts_with("/?")) {
-        write_response(&mut stream, "200 OK", "text/html; charset=utf-8", index_html.as_bytes())?;
+        write_html_response(&mut stream, "200 OK", index_html.as_bytes())?;
         return Ok(());
     }
 
@@ -302,6 +316,18 @@ fn handle_connection_internal(
 
     if method == "GET" && target.starts_with("/api/disasm") {
         return handle_disasm_request(&mut stream, target, store.as_ref());
+    }
+
+    if method == "GET" && target.starts_with("/api/functions") {
+        return handle_functions_request(&mut stream, target, store.as_ref());
+    }
+
+    if method == "GET" && target.starts_with("/api/xrefs") {
+        return handle_xrefs_request(&mut stream, target, store.as_ref());
+    }
+
+    if method == "GET" && target.starts_with("/api/diff") {
+        return handle_diff_request(&mut stream, target, store.as_ref());
     }
 
     if method == "GET" && target.starts_with("/api/search") {
@@ -661,7 +687,17 @@ fn write_response(
     body: &[u8],
 ) -> std::io::Result<()> {
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn write_html_response(stream: &mut TcpStream, status: &str, body: &[u8]) -> std::io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes())?;
@@ -715,12 +751,13 @@ fn handle_disasm_request(
         .unwrap_or(96)
         .clamp(1, 256);
 
-    let pair = store.and_then(|s| s.lock().ok()).and_then(|g| {
+    let triple = store.and_then(|s| s.lock().ok()).and_then(|g| {
         let rep = g.reports.get(&sha)?.clone();
         let raw = g.raw_bytes.get(&sha).cloned()?;
-        Some((rep, raw))
+        let ctx = g.contexts.get(&sha).cloned();
+        Some((rep, raw, ctx))
     });
-    let Some((rep, raw)) = pair else {
+    let Some((rep, raw, ctx_opt)) = triple else {
         return write_response(
             stream,
             "404 Not Found",
@@ -728,6 +765,8 @@ fn handle_disasm_request(
             br#"{"error":"raw binary bytes not cached for this sample"}"#,
         );
     };
+    let ctx = ctx_opt
+        .unwrap_or_else(|| Arc::new(build_symbol_context(&raw, &rep.pe, &rep.crypto_constants)));
 
     let rva_u64 = extract_query_param(target, "rva")
         .and_then(|s| parse_num(&s))
@@ -741,7 +780,7 @@ fn handle_disasm_request(
         );
     };
 
-    match disassemble_rva(&raw, &rep.pe, rva, max_insns) {
+    match disassemble_rva_with_context(&raw, &rep.pe, &ctx, rva, max_insns) {
         Ok((disasm, cfg)) => {
             let section = rva_to_offset_pe(&rep.pe, rva)
                 .map(|off| section_for_offset(&rep.pe, off))
@@ -760,6 +799,164 @@ fn handle_disasm_request(
             write_response(stream, "400 Bad Request", "application/json", err.as_bytes())
         }
     }
+}
+
+fn handle_functions_request(
+    stream: &mut TcpStream,
+    target: &str,
+    store: Option<&SessionStore>,
+) -> std::io::Result<()> {
+    let sha = extract_query_param(target, "sha").unwrap_or_default();
+    let q = extract_query_param(target, "q")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let kind_filter = extract_query_param(target, "kind")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let offset = extract_query_param(target, "offset")
+        .and_then(|s| parse_num(&s))
+        .unwrap_or(0);
+    let limit = extract_query_param(target, "limit")
+        .and_then(|s| parse_num(&s))
+        .unwrap_or(200)
+        .clamp(1, 500);
+
+    let data = store.and_then(|s| s.lock().ok()).and_then(|g| {
+        if let Some(ctx) = g.contexts.get(&sha) {
+            return Some(ctx.all_functions.clone());
+        }
+        g.reports.get(&sha).map(|r| r.pe.functions.clone())
+    });
+    let Some(all) = data else {
+        return write_response(
+            stream,
+            "404 Not Found",
+            "application/json",
+            br#"{"error":"report not found in session"}"#,
+        );
+    };
+
+    let total = all.len();
+    let mut filtered: Vec<&crate::pe::PeFunctionEntry> = all
+        .iter()
+        .filter(|f| {
+            if !kind_filter.is_empty() && kind_filter != "all" && f.kind != kind_filter {
+                return false;
+            }
+            if q.is_empty() {
+                return true;
+            }
+            let rva_hex = format!("0x{:x}", f.rva);
+            let name_match = f
+                .name
+                .as_deref()
+                .is_some_and(|n| n.to_ascii_lowercase().contains(&q));
+            name_match || rva_hex.contains(&q) || f.kind.contains(&q)
+        })
+        .collect();
+    filtered.sort_by_key(|f| {
+        let rank = match f.kind.as_str() {
+            "entrypoint" => 0u8,
+            "tls" => 1u8,
+            "export" => 2u8,
+            _ => 3u8,
+        };
+        (rank, f.rva)
+    });
+    let filtered_count = filtered.len();
+    let page: Vec<&crate::pe::PeFunctionEntry> =
+        filtered.into_iter().skip(offset).take(limit).collect();
+
+    let resp = serde_json::json!({
+        "total": total,
+        "filtered": filtered_count,
+        "offset": offset,
+        "limit": limit,
+        "functions": page,
+    })
+    .to_string();
+    write_response(stream, "200 OK", "application/json", resp.as_bytes())
+}
+
+fn handle_xrefs_request(
+    stream: &mut TcpStream,
+    target: &str,
+    store: Option<&SessionStore>,
+) -> std::io::Result<()> {
+    let sha = extract_query_param(target, "sha").unwrap_or_default();
+    let Some(rva_u64) = extract_query_param(target, "rva").and_then(|s| parse_num(&s)) else {
+        return write_response(
+            stream,
+            "400 Bad Request",
+            "application/json",
+            br#"{"error":"missing or invalid rva"}"#,
+        );
+    };
+    let Ok(rva) = u32::try_from(rva_u64) else {
+        return write_response(
+            stream,
+            "400 Bad Request",
+            "application/json",
+            br#"{"error":"rva out of 32-bit range"}"#,
+        );
+    };
+
+    let triple = store.and_then(|s| s.lock().ok()).and_then(|g| {
+        let rep = g.reports.get(&sha)?.clone();
+        let raw = g.raw_bytes.get(&sha).cloned()?;
+        let ctx = g.contexts.get(&sha).cloned();
+        Some((rep, raw, ctx))
+    });
+    let Some((rep, raw, ctx_opt)) = triple else {
+        return write_response(
+            stream,
+            "404 Not Found",
+            "application/json",
+            br#"{"error":"raw binary bytes not cached for this sample"}"#,
+        );
+    };
+    let funcs = ctx_opt
+        .as_ref()
+        .map(|c| c.all_functions.as_slice())
+        .unwrap_or(rep.pe.functions.as_slice());
+    let xrefs = find_code_xrefs(&raw, &rep.pe, rva, funcs, 128);
+    let resp = serde_json::json!({
+        "target_rva": rva,
+        "total": xrefs.len(),
+        "xrefs": xrefs,
+    })
+    .to_string();
+    write_response(stream, "200 OK", "application/json", resp.as_bytes())
+}
+
+fn handle_diff_request(
+    stream: &mut TcpStream,
+    target: &str,
+    store: Option<&SessionStore>,
+) -> std::io::Result<()> {
+    let base_sha = extract_query_param(target, "base").unwrap_or_default();
+    let cand_sha = extract_query_param(target, "cand").unwrap_or_default();
+    let pair = store.and_then(|s| s.lock().ok()).and_then(|g| {
+        let base_rep = g.reports.get(&base_sha)?.clone();
+        let cand_rep = g.reports.get(&cand_sha)?.clone();
+        let base_raw = g.raw_bytes.get(&base_sha).cloned();
+        let cand_raw = g.raw_bytes.get(&cand_sha).cloned();
+        Some((base_rep, base_raw, cand_rep, cand_raw))
+    });
+    let Some((base_rep, base_raw, cand_rep, cand_raw)) = pair else {
+        return write_response(
+            stream,
+            "404 Not Found",
+            "application/json",
+            br#"{"error":"baseline or candidate report not found in session"}"#,
+        );
+    };
+    let diff = match (base_raw, cand_raw) {
+        (Some(br), Some(cr)) => diff_reports_with_bytes(&base_rep, &br, &cand_rep, &cr),
+        _ => diff_reports(&base_rep, &cand_rep),
+    };
+    let json = serde_json::to_vec(&diff).unwrap_or_else(|_| b"{}".to_vec());
+    write_response(stream, "200 OK", "application/json", &json)
 }
 
 fn percent_decode(input: &str) -> String {

@@ -217,18 +217,23 @@ pub fn evaluate_triage_with_crypto(
     }
 
     if let Some(ov) = &pe.overlay {
-        let loc_note = if ov.location == "pre-authenticode" {
+        let has_pre_auth = ov.location.contains("pre-authenticode");
+        let loc_note = if has_pre_auth {
             " hidden before Authenticode signature"
         } else {
             " past image end"
         };
-        if ov.location == "pre-authenticode" && ov.size >= 512 {
+        if has_pre_auth && ov.size >= 512 {
             score += 14;
+            let eof_extra = match (ov.eof_offset, ov.eof_size) {
+                (Some(eo), Some(es)) if es > 0 => format!(" (+ {es}B EOF overlay at 0x{eo:x})"),
+                _ => String::new(),
+            };
             findings.push(Finding {
                 severity: "high".into(),
                 id: "pre-authenticode-overlay".into(),
                 detail: format!(
-                    "Hidden pre-Authenticode gap of {} bytes (entropy {:.2}) at offset 0x{:x}",
+                    "Hidden pre-Authenticode gap of {} bytes (entropy {:.2}) at offset 0x{:x}{eof_extra}",
                     ov.size, ov.entropy, ov.offset
                 ),
             });
@@ -491,6 +496,38 @@ pub fn evaluate_triage_with_crypto(
     }
 }
 
+fn xor_marker(encoded: &[u8], key: u8) -> Vec<u8> {
+    let k = std::hint::black_box(key);
+    encoded.iter().map(|&b| std::hint::black_box(b) ^ k).collect()
+}
+
+fn overlay_slice<'a>(pe: &PeInfo, raw: &'a [u8]) -> &'a [u8] {
+    if let Some(ov) = &pe.overlay {
+        let start = ov.offset.min(raw.len());
+        let end = start.saturating_add(ov.size).min(raw.len());
+        if end > start {
+            return &raw[start..end];
+        }
+    }
+    &[]
+}
+
+fn tail_slice(raw: &[u8], max_bytes: usize) -> &[u8] {
+    let start = raw.len().saturating_sub(max_bytes);
+    &raw[start..]
+}
+
+fn rsrc_slice<'a>(pe: &PeInfo, raw: &'a [u8]) -> &'a [u8] {
+    for sec in &pe.sections {
+        if sec.name == ".rsrc" && sec.raw_size > 0 {
+            let start = (sec.raw_offset as usize).min(raw.len());
+            let end = start.saturating_add(sec.raw_size as usize).min(raw.len());
+            return &raw[start..end];
+        }
+    }
+    &[]
+}
+
 fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
     let mut out = Vec::new();
     let sec_names: Vec<String> = pe.sections.iter().map(|s| s.name.to_ascii_lowercase()).collect();
@@ -538,55 +575,147 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
             evidence: ".MPRESS section".into(),
         });
     }
-    if has_sec(".kwsec") || contains_bytes(raw, b"kiwi-shield") {
+
+    let kiwi_pack_magic = xor_marker(&[0x11, 0x13, 0x0d, 0x13, 0x0a, 0x11, 0x6a, 0x6b], 0x5a);
+    let last_sec_slice = pe.sections.last().map_or(&[][..], |s| {
+        let st = (s.raw_offset as usize).min(raw.len());
+        let en = st.saturating_add(s.raw_size as usize).min(raw.len());
+        &raw[st..en]
+    });
+    if has_sec(".kiwip1") || contains_bytes(last_sec_slice, &kiwi_pack_magic) {
+        out.push(SignatureMatch {
+            name: "Kiwi Pack".into(),
+            kind: "packer".into(),
+            evidence: ".kiwip1 packed payload / stub section".into(),
+        });
+    }
+
+    let kws2_magic = xor_marker(&[0x11, 0x0d, 0x09, 0x68], 0x5a);
+    let kiwi_shield_tag = xor_marker(&[0x31, 0x33, 0x2d, 0x33, 0x77, 0x29, 0x32, 0x33, 0x3f, 0x36, 0x3e], 0x5a);
+    if has_sec(".kwsec") || contains_bytes(tail_slice(raw, 4096), &kws2_magic) || contains_bytes(tail_slice(raw, 4096), &kiwi_shield_tag) {
         out.push(SignatureMatch {
             name: "Kiwi Shield".into(),
             kind: "protector".into(),
-            evidence: ".kwsec vault / anti-tamper signature".into(),
+            evidence: ".kwsec vault / signed trailer".into(),
         });
     }
+
     if pe.is_dotnet {
         out.push(SignatureMatch {
             name: ".NET / CLR".into(),
             kind: "runtime".into(),
             evidence: "Non-zero CLR Runtime Header directory".into(),
         });
+        let confuser_tag = xor_marker(&[0x19, 0x35, 0x34, 0x3c, 0x2f, 0x29, 0x3f, 0x28, 0x1f, 0x22], 0x5a);
+        let confused_attr = xor_marker(&[0x19, 0x35, 0x34, 0x3c, 0x2f, 0x29, 0x3f, 0x3e, 0x18, 0x23, 0x1b, 0x2e, 0x2e, 0x28, 0x33, 0x38, 0x2f, 0x2e, 0x3f], 0x5a);
+        if contains_bytes(raw, &confuser_tag) || contains_bytes(raw, &confused_attr) {
+            out.push(SignatureMatch {
+                name: "ConfuserEx".into(),
+                kind: "protector".into(),
+                evidence: "ConfuserEx CLR attribute / watermark".into(),
+            });
+        }
     }
-    if has_sec(".gopclntab") || contains_bytes(raw, b"Go build ID:") {
+
+    let go_build_id = xor_marker(&[0x1d, 0x35, 0x7a, 0x38, 0x2f, 0x33, 0x36, 0x3e, 0x7a, 0x13, 0x1e, 0x60], 0x5a);
+    if has_sec(".gopclntab") || contains_bytes(raw, &go_build_id) {
         out.push(SignatureMatch {
             name: "Go".into(),
             kind: "runtime".into(),
             evidence: "Go build metadata / pclntab".into(),
         });
     }
-    if contains_bytes(raw, b"rustc") || contains_bytes(raw, b"rust_eh_personality") {
+
+    let rust_eh = xor_marker(&[0x28, 0x2f, 0x29, 0x2e, 0x05, 0x3f, 0x32, 0x05, 0x2a, 0x3f, 0x28, 0x29, 0x35, 0x34, 0x3b, 0x36, 0x33, 0x2e, 0x23], 0x5a);
+    let rust_panic = xor_marker(&[0x39, 0x3b, 0x28, 0x3d, 0x35, 0x75, 0x28, 0x3f, 0x3d, 0x33, 0x29, 0x2e, 0x28, 0x23, 0x75, 0x29, 0x28, 0x39], 0x5a);
+    let rust_win = xor_marker(&[0x06, 0x28, 0x2f, 0x29, 0x2e, 0x39, 0x06], 0x5a);
+    let rust_unix = xor_marker(&[0x75, 0x28, 0x2f, 0x29, 0x2e, 0x39, 0x75], 0x5a);
+    if contains_bytes(raw, &rust_eh)
+        || contains_bytes(raw, &rust_panic)
+        || contains_bytes(raw, &rust_win)
+        || contains_bytes(raw, &rust_unix)
+        || pe.pdb_path.as_deref().is_some_and(|p| p.contains("\\target\\"))
+    {
         out.push(SignatureMatch {
             name: "Rust".into(),
             kind: "runtime".into(),
             evidence: "Rust runtime / panic symbols".into(),
         });
     }
-    if contains_bytes(raw, b"pyi-windows-manifest-filename") || contains_bytes(raw, b"MEI\x0c\x0b\x0a\x0b\x0e") {
+
+    let nim_tag = xor_marker(&[0x34, 0x33, 0x37, 0x05, 0x2a, 0x28, 0x35, 0x3d, 0x28, 0x3b, 0x37, 0x05, 0x28, 0x3f, 0x29, 0x2f, 0x36, 0x2e], 0x5a);
+    if contains_bytes(raw, &nim_tag) {
+        out.push(SignatureMatch {
+            name: "Nim".into(),
+            kind: "runtime".into(),
+            evidence: "Nim runtime entrypoint metadata".into(),
+        });
+    }
+
+    let zig_tag = xor_marker(&[0x05, 0x05, 0x20, 0x33, 0x3d, 0x05, 0x2a, 0x28, 0x35, 0x38, 0x3f, 0x05, 0x29, 0x2e, 0x3b, 0x39, 0x31], 0x5a);
+    if contains_bytes(raw, &zig_tag) {
+        out.push(SignatureMatch {
+            name: "Zig".into(),
+            kind: "runtime".into(),
+            evidence: "Zig stack-probe runtime symbol".into(),
+        });
+    }
+
+    let ov = overlay_slice(pe, raw);
+    let tail = tail_slice(raw, 65536);
+    let rsrc = rsrc_slice(pe, raw);
+
+    let mei_cookie = xor_marker(&[0x17, 0x1f, 0x13, 0x56, 0x51, 0x50, 0x51, 0x54], 0x5a);
+    let pyi_manifest = xor_marker(
+        &[
+            0x2a, 0x23, 0x33, 0x77, 0x2d, 0x33, 0x34, 0x3e, 0x35, 0x2d, 0x29, 0x77,
+            0x37, 0x3b, 0x34, 0x33, 0x3c, 0x3f, 0x29, 0x2e, 0x77, 0x3c, 0x33, 0x36, 0x3f, 0x34, 0x3b, 0x37, 0x3f,
+        ],
+        0x5a,
+    );
+    if contains_bytes(ov, &mei_cookie)
+        || contains_bytes(tail, &mei_cookie)
+        || (!rsrc.is_empty() && contains_bytes(rsrc, &pyi_manifest))
+    {
         out.push(SignatureMatch {
             name: "PyInstaller".into(),
             kind: "packer".into(),
-            evidence: "PyInstaller MEI bootloader".into(),
+            evidence: "PyInstaller MEI cookie / manifest".into(),
         });
     }
-    if contains_bytes(raw, b"NullsoftInst") {
+
+    let nsis_magic = xor_marker(&[0xb5, 0xe4, 0xf7, 0x84, 0x14, 0x2f, 0x36, 0x36, 0x29, 0x35, 0x3c, 0x2e, 0x13, 0x34, 0x29, 0x2e], 0x5a);
+    let nsis_str = xor_marker(&[0x14, 0x2f, 0x36, 0x36, 0x29, 0x35, 0x3c, 0x2e, 0x13, 0x34, 0x29, 0x2e], 0x5a);
+    let inno_str = xor_marker(
+        &[
+            0x13, 0x34, 0x34, 0x35, 0x7a, 0x09, 0x3f, 0x2e, 0x2f, 0x2a, 0x7a,
+            0x09, 0x3f, 0x2e, 0x2f, 0x2a, 0x7a, 0x1e, 0x3b, 0x2e, 0x3b,
+        ],
+        0x5a,
+    );
+    let autoit_magic = xor_marker(&[0x1b, 0x0f, 0x69, 0x7b, 0x1f, 0x1b, 0x6a, 0x6c], 0x5a);
+    if has_sec(".ndata") || contains_bytes(ov, &nsis_str) || contains_bytes(ov, &nsis_magic) || contains_bytes(tail, &nsis_magic) {
         out.push(SignatureMatch {
             name: "NSIS Installer".into(),
             kind: "installer".into(),
-            evidence: "NullsoftInst payload marker".into(),
+            evidence: "NullsoftInst overlay header".into(),
         });
-    } else if contains_bytes(raw, b"Inno Setup Setup Data") {
+    } else if contains_bytes(ov, &inno_str) || contains_bytes(tail, &inno_str) {
         out.push(SignatureMatch {
             name: "Inno Setup".into(),
             kind: "installer".into(),
             evidence: "Inno Setup payload header".into(),
         });
+    } else if contains_bytes(ov, &autoit_magic) || (!rsrc.is_empty() && contains_bytes(rsrc, &autoit_magic)) {
+        out.push(SignatureMatch {
+            name: "AutoIt".into(),
+            kind: "packer".into(),
+            evidence: "AutoIt compiled script header".into(),
+        });
     }
 
+    let clang_ver = xor_marker(&[0x39, 0x36, 0x3b, 0x34, 0x3d, 0x7a, 0x2c, 0x3f, 0x28, 0x29, 0x33, 0x35, 0x34, 0x7a], 0x5a);
+    let has_clang = contains_bytes(raw, &clang_ver);
     if let Some(rich) = &pe.rich_header {
         let tool = rich
             .entries
@@ -598,6 +727,19 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
             name: "MSVC".into(),
             kind: "compiler".into(),
             evidence: tool,
+        });
+        if has_clang {
+            out.push(SignatureMatch {
+                name: "Clang / LLVM".into(),
+                kind: "compiler".into(),
+                evidence: "Clang version metadata".into(),
+            });
+        }
+    } else if has_clang {
+        out.push(SignatureMatch {
+            name: "Clang / LLVM".into(),
+            kind: "compiler".into(),
+            evidence: "Clang version metadata".into(),
         });
     } else if has_sec(".eh_frame")
         || pe

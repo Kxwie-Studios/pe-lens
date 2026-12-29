@@ -1,195 +1,701 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>pe-lens — PE32+ Binary Workstation</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>pe-lens</title>
 <style>
-:root{--bg:#08090a;--elev:#0f1115;--card:rgba(255,255,255,.028);--card-h:rgba(255,255,255,.052);--bd:rgba(255,255,255,.085);--bd-h:rgba(255,255,255,.18);--ink:#f3f4f6;--ink2:#9ba1ae;--ink3:#646a78;--ok:#34d399;--warn:#f59e0b;--bad:#f87171;--info:#60a5fa;--purple:#a78bfa;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-[data-theme="light"]{--bg:#f8f9fb;--elev:#ffffff;--card:#ffffff;--card-h:#f2f4f8;--bd:rgba(15,17,21,.1);--bd-h:rgba(15,17,21,.22);--ink:#0f1115;--ink2:#4b5262;--ink3:#7c8494;--ok:#059669;--warn:#d97706;--bad:#dc2626;--info:#2563eb;--purple:#7c3aed}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
-button,input,select{font:inherit;color:inherit}button{cursor:pointer}
-.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--bd);flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:-.02em;flex-wrap:wrap}
-.ver{font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--bd);color:var(--ink2)}
-.tabs-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.btn{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--ink);font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,background .15s}
-.btn:hover{border-color:var(--bd-h);background:var(--card-h)}
-.btn.primary{background:var(--ink);color:var(--bg);border-color:transparent}
-.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 35%,transparent)}
-.btn.danger:hover{background:color-mix(in srgb,var(--bad) 12%,transparent)}
-.btn.active{background:color-mix(in srgb,var(--ink) 12%,transparent);border-color:var(--bd-h)}
-.sample-tab{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 8px 0 11px;border-radius:8px;border:1px solid var(--bd);background:var(--card);font-size:12px;font-weight:500}
-.sample-tab.active{background:color-mix(in srgb,var(--ink) 12%,transparent);border-color:var(--bd-h)}
-.sample-tab .close-x{border:none;background:transparent;color:var(--ink3);font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
-.sample-tab .close-x:hover{color:var(--bad);background:var(--card-h)}
-.wrap{max-width:1360px;margin:0 auto;padding:18px 20px 48px;display:grid;gap:16px}
-.dropzone{border:1px dashed var(--bd-h);border-radius:14px;padding:44px 28px;text-align:center;background:var(--card);transition:border-color .15s,background .15s;margin-top:24px}
-.dropzone.drag{border-color:var(--info);background:color-mix(in srgb,var(--info) 8%,transparent)}
-.dropzone h2{margin:0 0 8px;font-size:18px;font-weight:600;letter-spacing:-.02em}
-.dropzone p{margin:0 auto 18px;max-width:600px;color:var(--ink2);font-size:13px}
-.grid-hero{display:grid;grid-template-columns:240px 1fr;gap:14px}
-.card{border:1px solid var(--bd);border-radius:12px;background:var(--card);padding:15px 16px}
-.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-.card-title{margin:0;font-size:13px;font-weight:600;letter-spacing:-.01em}
-.muted{color:var(--ink3);font-size:12px}
-.mono{font-family:var(--mono)}
-.gauge-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%}
-.verdict{font-family:var(--mono);font-size:11.5px;padding:3px 10px;border-radius:999px;border:1px solid var(--bd);text-transform:uppercase;letter-spacing:.03em}
-.verdict.clean{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
-.verdict.hardened{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
-.verdict.packed-or-obfuscated{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
-.kv-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
-.kv{padding:10px 12px;border-radius:9px;border:1px solid var(--bd);background:var(--elev)}
-.kv .k{font-size:11px;color:var(--ink3);display:block;margin-bottom:2px}
-.kv .v{font-family:var(--mono);font-size:12px;font-weight:500;word-break:break-all}
-.mit-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
-.pill{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:6px;border:1px solid var(--bd);color:var(--ink3);display:inline-flex;align-items:center;gap:5px}
-.pill.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
-.pill.off{color:var(--ink3)}
-.pill.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
-.pill.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
-.pill.info{color:var(--info);border-color:color-mix(in srgb,var(--info) 40%,transparent)}
-.pill.purple{color:var(--purple);border-color:color-mix(in srgb,var(--purple) 40%,transparent)}
-.pill.click{cursor:pointer;background:var(--elev);transition:background .12s,border-color .12s}
-.pill.click:hover{background:var(--card-h);border-color:var(--info)}
-.hashes{display:grid;gap:6px}
-.hash-row{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:11.5px;padding:6px 9px;border-radius:7px;background:var(--elev);border:1px solid var(--bd)}
-.hash-row .lbl{color:var(--ink3);width:70px;flex-shrink:0}
-.hash-row .val{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;color:var(--ink2)}
-.copy-btn{border:none;background:transparent;color:var(--ink3);font-family:var(--mono);font-size:11px;padding:2px 6px;border-radius:5px}
-.copy-btn:hover{color:var(--ink);background:var(--card-h)}
-.mem-bar{display:flex;height:34px;border-radius:8px;overflow:hidden;border:1px solid var(--bd);background:var(--elev)}
-.mem-seg{display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:11px;font-weight:500;color:#fff;cursor:pointer;overflow:hidden;white-space:nowrap;padding:0 4px;border-right:1px solid rgba(0,0,0,.35);transition:filter .15s}
-.mem-seg:hover{filter:brightness(1.18)}
-.mem-legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;font-size:11.5px;color:var(--ink2)}
-.grid-charts{display:grid;grid-template-columns:1.1fr 1fr;gap:14px}
-.chart-box{position:relative;width:100%}
-.chart-svg{width:100%;height:auto;display:block}
-.tooltip{position:absolute;pointer-events:none;background:var(--elev);border:1px solid var(--bd-h);border-radius:8px;padding:6px 9px;font-family:var(--mono);font-size:11px;color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.35);display:none;z-index:5;white-space:nowrap}
-.subtabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--bd);padding-bottom:10px;margin-bottom:12px}
-table{width:100%;border-collapse:collapse;font-size:12.5px}
-th{text-align:left;font-size:11px;font-weight:600;color:var(--ink3);padding:8px 10px;border-bottom:1px solid var(--bd);font-family:var(--mono)}
-td{padding:8px 10px;border-bottom:1px solid var(--bd);vertical-align:top}
-tr:last-child td{border-bottom:none}
-tr.clickable{cursor:pointer}tr.clickable:hover{background:var(--card-h)}
-.ent-bar-track{width:76px;height:6px;border-radius:999px;background:var(--elev);border:1px solid var(--bd);overflow:hidden;display:inline-flex;align-items:stretch;vertical-align:middle;margin-left:6px}
-.ent-bar-fill{display:block;height:100%;border-radius:999px}
-.hex-box{font-family:var(--mono);font-size:11.5px;line-height:1.65;background:var(--elev);border:1px solid var(--bd);border-radius:9px;padding:12px;overflow-x:auto;white-space:pre;margin-top:10px;color:var(--ink2)}
-.hex-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:14px}
-.search{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--elev);font-size:12px;min-width:220px}
-.api-chip-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
-.finding-row{display:flex;align-items:flex-start;gap:10px;padding:9px 11px;border-radius:8px;border:1px solid var(--bd);background:var(--elev);margin-bottom:7px}
-.sev{font-family:var(--mono);font-size:10.5px;text-transform:uppercase;padding:2px 7px;border-radius:5px;min-width:62px;text-align:center;flex-shrink:0}
-.sev.high{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
-.sev.medium{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
-.sev.low{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}
-.sev.info{background:color-mix(in srgb,var(--ink3) 18%,transparent);color:var(--ink2)}
-.diff-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-.diff-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
-.chk-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12px;color:var(--ink2)}
-.chk-row label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
-.disasm-mnem{color:var(--info);font-weight:600}
-.disasm-note{color:var(--warn);font-size:11px}
-.toast{position:fixed;right:18px;bottom:18px;z-index:50;max-width:440px;padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,var(--bad) 45%,transparent);background:var(--elev);color:var(--ink);font-size:12.5px;box-shadow:0 12px 32px rgba(0,0,0,.45);display:flex;align-items:center;gap:10px}
-.toast.info{border-color:color-mix(in srgb,var(--info) 45%,transparent)}
-.toast .toast-x{border:none;background:transparent;color:var(--ink3);font-size:15px;line-height:1;padding:2px 4px}
-.toast .toast-x:hover{color:var(--ink)}
-.cfg-wrap{border:1px solid var(--bd);border-radius:9px;background:var(--elev);overflow:auto;max-height:380px;padding:10px}
-.cfg-node{cursor:pointer}
-.cfg-node:hover rect{stroke:var(--info)}
-.search-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;padding:10px 12px;border:1px solid var(--bd);border-radius:9px;background:var(--elev)}
-.search-hits{max-height:170px;overflow:auto;margin-top:8px;border:1px solid var(--bd);border-radius:8px;background:var(--elev)}
-select{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--bd);background:var(--elev);font-size:12px}
-.hidden{display:none!important}
-@media(max-width:960px){.grid-hero,.grid-charts,.diff-grid{grid-template-columns:1fr}.kv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+:root {
+  --bg: #111317;
+  --panel: #15181e;
+  --surface: #1a1e26;
+  --hover: #1f242e;
+  --sel: #222a38;
+  --line: #252a35;
+  --line2: #313847;
+  --ink: #d8dde7;
+  --ink2: #929cae;
+  --ink3: #636d80;
+  --accent: #4c8bf5;
+  --danger: #e06c75;
+  --warn: #d19a66;
+  --good: #62b88f;
+  --purple: #b48ead;
+  --mono: "JetBrains Mono", Consolas, "Cascadia Mono", monospace;
+  --sans: "Segoe UI", Inter, -apple-system, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+* { scrollbar-width: thin; scrollbar-color: #2b313e transparent; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2b313e; }
+::-webkit-scrollbar-thumb:hover { background: #3b4456; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+.shell {
+  display: grid;
+  grid-template-rows: 32px auto 1fr 22px;
+  height: 100vh;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 0 8px;
+  gap: 8px;
+  user-select: none;
+  min-width: 0;
+}
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.brand-row svg { width: 15px; height: 15px; flex-shrink: 0; }
+.brand-title { font-weight: 600; font-size: 12.5px; color: var(--ink); letter-spacing: -0.01em; }
+.brand-ver { font-family: var(--mono); font-size: 10.5px; color: var(--ink3); }
+.vsep { width: 1px; height: 14px; background: var(--line2); flex-shrink: 0; }
+
+.sample-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1;
+}
+.sample-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink2);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: 2px;
+}
+.sample-tab:hover { background: var(--hover); color: var(--ink); }
+.sample-tab.active {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line2);
+}
+.sample-dot { width: 6px; height: 6px; border-radius: 1px; flex-shrink: 0; }
+.dot-clean { background: var(--good); }
+.dot-hardened { background: var(--warn); }
+.dot-packed { background: var(--danger); }
+.tab-x {
+  background: none;
+  border: none;
+  color: var(--ink3);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+}
+.tab-x:hover { color: var(--danger); }
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.tb-btn {
+  background: transparent;
+  color: var(--ink2);
+  border: 1px solid transparent;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-family: var(--sans);
+  cursor: pointer;
+  border-radius: 2px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.tb-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.tb-btn.primary {
+  color: #dce9ff;
+  background: #1c2c47;
+  border-color: #2d4b7c;
+}
+.tb-btn.primary:hover:not(:disabled) { background: #23385b; border-color: var(--accent); }
+.tb-btn.active { background: var(--sel); color: var(--ink); border-color: var(--line2); }
+.tb-btn.danger:hover:not(:disabled) { color: var(--danger); border-color: rgba(224,108,117,0.35); }
+.tb-btn:disabled { opacity: 0.35; cursor: default; }
+
+.telem-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding: 0 10px;
+  height: 27px;
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.telem-bar.hidden { display: none; }
+.verdict-tag {
+  padding: 1px 6px;
+  font-weight: 600;
+  font-size: 10.5px;
+  border: 1px solid;
+  border-radius: 1px;
+  letter-spacing: 0.03em;
+}
+.v-clean { color: var(--good); border-color: rgba(98,184,143,0.4); background: rgba(98,184,143,0.09); }
+.v-hardened { color: var(--warn); border-color: rgba(209,154,102,0.4); background: rgba(209,154,102,0.09); }
+.v-packed { color: var(--danger); border-color: rgba(224,108,117,0.45); background: rgba(224,108,117,0.1); }
+.t-kv { color: var(--ink2); }
+.t-kv b { color: var(--ink); font-weight: 500; }
+.mit-flag { padding: 0 4px; font-size: 10px; border: 1px solid var(--line); color: var(--ink3); }
+.mit-flag.on { color: var(--good); border-color: rgba(98,184,143,0.35); background: rgba(98,184,143,0.07); }
+.sig-chip {
+  padding: 0 5px;
+  font-size: 10.5px;
+  border: 1px solid var(--line2);
+  background: var(--surface);
+  color: var(--ink);
+}
+.sig-chip.packer { border-color: rgba(224,108,117,0.45); color: var(--danger); }
+.sig-chip.protector { border-color: rgba(209,154,102,0.45); color: var(--warn); }
+.hash-chip {
+  cursor: pointer;
+  color: var(--ink2);
+  padding: 0 4px;
+  border: 1px solid transparent;
+}
+.hash-chip:hover { color: var(--accent); border-color: var(--line); background: var(--surface); }
+
+.body {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  min-height: 0;
+}
+.body.empty-mode { grid-template-columns: 1fr; }
+
+.sidebar {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.rail-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.rail-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--ink3);
+  padding: 6px 2px;
+  font-size: 11px;
+  font-family: var(--sans);
+  cursor: pointer;
+  text-align: center;
+}
+.rail-tab:hover { color: var(--ink2); background: var(--hover); }
+.rail-tab.active { color: var(--ink); border-bottom-color: var(--accent); background: var(--panel); }
+
+.rail-filter {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.inp {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line2);
+  padding: 3px 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  border-radius: 2px;
+  outline: none;
+  min-width: 0;
+}
+.inp:focus { border-color: var(--accent); }
+.rail-filter .inp { flex: 1; }
+.sel {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line2);
+  padding: 2px 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  border-radius: 2px;
+  outline: none;
+}
+.rail-meta {
+  padding: 3px 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink3);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+}
+.rail-list {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+.rail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid rgba(37,42,53,0.55);
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.rail-row:hover { background: var(--hover); }
+.rail-row.active { background: var(--sel); border-left: 2px solid var(--accent); padding-left: 6px; }
+.rail-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-sub { color: var(--ink3); font-size: 10px; flex-shrink: 0; }
+.kind-dot {
+  display: inline-block;
+  padding: 0 3px;
+  font-size: 9.5px;
+  border: 1px solid var(--line2);
+  color: var(--ink3);
+  margin-right: 4px;
+}
+.kind-entrypoint { color: var(--accent); border-color: rgba(76,139,245,0.45); }
+.kind-export { color: var(--good); border-color: rgba(98,184,143,0.45); }
+.kind-tls { color: var(--danger); border-color: rgba(224,108,117,0.45); }
+
+.sec-mini-bar {
+  width: 36px;
+  height: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.sec-mini-fill { height: 100%; background: var(--accent); }
+.sec-mini-fill.high { background: var(--danger); }
+.sec-mini-fill.warn { background: var(--warn); }
+
+.main-col {
+  display: grid;
+  grid-template-rows: 28px 1fr auto;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg);
+}
+.view-tabs {
+  display: flex;
+  align-items: center;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 0 8px;
+  gap: 2px;
+  user-select: none;
+}
+.view-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--ink2);
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-family: var(--sans);
+  cursor: pointer;
+  height: 28px;
+}
+.view-tab:hover { color: var(--ink); background: var(--hover); }
+.view-tab.active { color: var(--ink); border-bottom-color: var(--accent); background: var(--bg); }
+
+.viewport {
+  overflow: auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.pane-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.pane-label { font-family: var(--mono); font-size: 11px; color: var(--ink3); }
+
+.disasm-split {
+  display: grid;
+  grid-template-columns: minmax(460px, 1.15fr) minmax(320px, 0.85fr);
+  height: calc(100% - 34px);
+  min-height: 240px;
+}
+.disasm-split.linear-only { grid-template-columns: 1fr; }
+.disasm-split.cfg-only { grid-template-columns: 1fr; }
+.disasm-pane {
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  min-height: 0;
+}
+.cfg-pane {
+  overflow: auto;
+  background: #0e1014;
+  min-height: 0;
+  padding: 8px;
+}
+
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.tbl th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  color: var(--ink3);
+  font-weight: 500;
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.tbl td {
+  padding: 3px 8px;
+  border-bottom: 1px solid rgba(37,42,53,0.55);
+  vertical-align: top;
+}
+.tbl tr:hover td { background: var(--hover); }
+.tbl tr.hl td { background: var(--sel); }
+.c-addr { color: var(--ink3); white-space: nowrap; }
+.c-bytes { color: #5c6678; white-space: nowrap; font-size: 10.5px; }
+.c-mnem { font-weight: 600; white-space: nowrap; }
+.mn-flow { color: var(--accent); }
+.mn-call { color: #e5c07b; }
+.mn-ret { color: var(--good); }
+.mn-trap { color: var(--danger); }
+.mn-norm { color: var(--ink); }
+.c-ops { color: var(--ink); white-space: nowrap; }
+.c-note { color: var(--good); font-size: 11px; }
+.c-note.warn { color: var(--warn); }
+.c-note.iat { color: #61afef; }
+.c-note.str { color: #98c379; }
+.link-va {
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: none;
+  border-bottom: 1px dotted rgba(76,139,245,0.55);
+}
+.link-va:hover { color: #8ab4ff; }
+
+.section-pad { padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.panel-box {
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.panel-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.panel-sub { font-family: var(--mono); font-size: 10.5px; color: var(--ink3); font-weight: 400; }
+.panel-body { padding: 8px 10px; overflow-x: auto; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.kv-tbl { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11px; }
+.kv-tbl td { padding: 3px 6px; border-bottom: 1px solid rgba(37,42,53,0.5); }
+.kv-tbl td:first-child { color: var(--ink3); width: 150px; white-space: nowrap; }
+.kv-tbl td:last-child { color: var(--ink); word-break: break-all; }
+
+.sev-high { color: var(--danger); font-weight: 600; }
+.sev-medium { color: var(--warn); font-weight: 600; }
+.sev-low { color: var(--accent); }
+.sev-info { color: var(--ink3); }
+
+.mem-strip {
+  display: flex;
+  height: 24px;
+  border: 1px solid var(--line2);
+  background: var(--bg);
+  overflow: hidden;
+}
+.mem-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink);
+  border-right: 1px solid var(--bg);
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 0 3px;
+}
+.mem-seg:hover { filter: brightness(1.22); }
+
+.svg-wrap { width: 100%; overflow-x: auto; }
+.svg-wrap svg { display: block; }
+
+.code-box {
+  background: #0d0f13;
+  border: 1px solid var(--line);
+  padding: 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink);
+  white-space: pre;
+  overflow: auto;
+  margin: 0;
+  max-height: 460px;
+}
+.diff-add { color: var(--good); background: rgba(98,184,143,0.08); }
+.diff-del { color: var(--danger); background: rgba(224,108,117,0.09); }
+.diff-eq { color: var(--ink3); }
+
+.dock {
+  border-top: 1px solid var(--line2);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  height: 196px;
+}
+.dock.collapsed { height: 26px; }
+.dock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+  gap: 8px;
+}
+.dock-tabs { display: flex; align-items: center; gap: 2px; }
+.dock-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--ink2);
+  padding: 3px 9px;
+  font-size: 11px;
+  cursor: pointer;
+  height: 26px;
+}
+.dock-tab:hover { color: var(--ink); }
+.dock-tab.active { color: var(--ink); border-bottom-color: var(--accent); background: var(--panel); }
+.dock-controls { display: flex; align-items: center; gap: 5px; }
+.dock-body {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.dock.collapsed .dock-body { display: none; }
+.hex-line { display: flex; gap: 14px; white-space: pre; line-height: 1.45; }
+.hex-off { color: var(--ink3); }
+.hex-bytes { color: var(--ink); }
+.hex-ascii { color: var(--good); }
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #0d0f13;
+  border-top: 1px solid var(--line);
+  padding: 0 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink3);
+  user-select: none;
+}
+.status-group { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; }
+.status-ok { color: var(--good); }
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 10px;
+  color: var(--ink2);
+  padding: 24px;
+}
+.empty-box {
+  border: 1px dashed var(--line2);
+  background: var(--panel);
+  padding: 28px 36px;
+  text-align: center;
+  max-width: 480px;
+}
+.empty-box h2 { margin: 0 0 6px; font-size: 14px; color: var(--ink); font-weight: 600; }
+.empty-box p { margin: 0 0 14px; color: var(--ink2); font-size: 12px; }
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(17,19,23,0.88);
+  border: 2px dashed var(--accent);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 90;
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--ink);
+  pointer-events: none;
+}
+.drop-overlay.show { display: flex; }
+.toast {
+  position: fixed;
+  bottom: 30px;
+  right: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  color: var(--ink);
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  z-index: 100;
+  display: none;
+}
+.toast.show { display: block; }
+.toast.err { border-color: var(--danger); color: var(--danger); }
+@media (max-width: 1040px) {
+  .body { grid-template-columns: 210px 1fr; }
+  .disasm-split { grid-template-columns: 1fr; }
+  .grid-2 { grid-template-columns: 1fr; }
+}
 </style>
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <span>pe-lens</span>
-    <span class="ver">v__PE_LENS_VERSION__</span>
-    <div class="tabs-bar" id="sample-tabs"></div>
-  </div>
-  <div class="tabs-bar">
-    <input type="file" id="file-input" class="hidden" multiple accept=".exe,.dll,.sys,.ocx,.scr,.efi,*/*">
-    <button class="btn hidden" id="upload-btn" type="button">+ Analyze PE</button>
-    <button class="btn hidden" id="export-html-btn" type="button">Export HTML</button>
-    <button class="btn" id="export-json-btn" type="button">Export JSON</button>
-    <button class="btn" id="theme-btn" type="button">Theme</button>
-    <button class="btn danger hidden" id="quit-btn" type="button">Quit</button>
-  </div>
-</header>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand-row">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <rect x="3" y="3" width="18" height="18" rx="2" stroke="#4c8bf5"/>
+        <path d="M7 8h10M7 12h6M7 16h8" stroke="#d8dde7"/>
+        <circle cx="17" cy="14" r="2.2" stroke="#62b88f"/>
+      </svg>
+      <span class="brand-title">pe-lens</span>
+      <span class="brand-ver">v__PE_LENS_VERSION__</span>
+      <span class="vsep"></span>
+    </div>
+    <div class="sample-tabs" id="sample-tabs"></div>
+    <div class="toolbar">
+      <input type="file" id="file-input" multiple style="display:none" />
+      <button class="tb-btn primary" id="btn-open">Open PE...</button>
+      <button class="tb-btn" id="btn-export-html" disabled>Export HTML</button>
+      <button class="tb-btn" id="btn-export-json" disabled>JSON</button>
+      <button class="tb-btn" id="btn-dock-toggle">Dock</button>
+      <button class="tb-btn danger" id="btn-quit">Quit</button>
+    </div>
+  </header>
 
-<main class="wrap">
-  <section class="dropzone hidden" id="dropzone">
-    <h2>Drop Windows PE binaries to inspect</h2>
-    <p>Memory-safe PE32 / PE32+ reverse-engineering workstation in pure Rust: EntryPoint x86/x64/ARM64 disassembly &amp; CFG graph, IAT call resolution, .NET CLR metadata, crypto constant scanning, sliding-window entropy &amp; byte histogram, clickable DLL-to-API graphs, live hex search &amp; paging, YARA rule generation, and binary diffing.</p>
-    <button class="btn primary" id="drop-pick-btn" type="button">Open .exe / .dll / .sys</button>
-    <div class="muted" id="upload-error" style="margin-top:12px;color:var(--bad)"></div>
-  </section>
+  <div class="telem-bar hidden" id="telem-bar"></div>
 
-  <div class="toast hidden" id="toast-banner" role="alert" aria-live="polite">
-    <span id="toast-msg" style="flex:1"></span>
-    <button type="button" class="toast-x" id="toast-close" aria-label="Dismiss">×</button>
-  </div>
-
-  <div id="workspace" class="hidden" style="display:grid;gap:16px">
-    <section class="grid-hero">
-      <div class="card gauge-wrap" id="gauge-card"></div>
-      <div class="card" id="overview-card"></div>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <h3 class="card-title">PE Memory &amp; Section Map</h3>
-        <span class="muted">Click any segment to jump directly to its bytes in the Hex Browser</span>
+  <div class="body empty-mode" id="body-grid">
+    <aside class="sidebar" id="sidebar" style="display:none">
+      <div class="rail-tabs">
+        <button class="rail-tab active" data-rail="funcs">Funcs</button>
+        <button class="rail-tab" data-rail="secs">Secs</button>
+        <button class="rail-tab" data-rail="imports">Imports</button>
+        <button class="rail-tab" data-rail="strings">Strings</button>
       </div>
-      <div class="mem-bar" id="mem-bar"></div>
-      <div class="mem-legend" id="mem-legend"></div>
-    </section>
+      <div class="rail-filter">
+        <input class="inp" id="rail-search" placeholder="Filter..." />
+        <select class="sel" id="rail-kind" style="display:none">
+          <option value="all">all</option>
+          <option value="entrypoint">ep</option>
+          <option value="export">exp</option>
+          <option value="tls">tls</option>
+          <option value="pdata">pdata</option>
+        </select>
+      </div>
+      <div class="rail-meta" id="rail-meta"></div>
+      <div class="rail-list" id="rail-list"></div>
+    </aside>
 
-    <section class="grid-charts">
-      <div class="card">
-        <div class="card-head">
-          <h3 class="card-title" id="chart-left-title">Sliding-Window Entropy Curve</h3>
-          <div class="tabs-bar">
-            <button class="btn active" id="mode-entropy" type="button">Entropy</button>
-            <button class="btn" id="mode-hist" type="button">Byte Histogram</button>
+    <main class="main-col" id="main-col">
+      <div class="view-tabs" id="view-tabs" style="display:none">
+        <button class="view-tab active" data-view="disasm">Disasm &amp; CFG</button>
+        <button class="view-tab" data-view="caps">Capabilities &amp; Graph</button>
+        <button class="view-tab" data-view="entropy">Entropy &amp; Layout</button>
+        <button class="view-tab" data-view="internals">PE Internals</button>
+        <button class="view-tab" data-view="yara">YARA</button>
+        <button class="view-tab" data-view="diff" id="tab-diff">Diff</button>
+      </div>
+      <div class="viewport" id="viewport"></div>
+      <section class="dock" id="dock" style="display:none">
+        <div class="dock-bar">
+          <div class="dock-tabs">
+            <button class="dock-tab active" data-dock="hex">Hex</button>
+            <button class="dock-tab" data-dock="search">Search</button>
+            <button class="dock-tab" data-dock="xrefs">Xrefs</button>
           </div>
+          <div class="dock-controls" id="dock-controls"></div>
         </div>
-        <div class="chart-box" id="entropy-chart-box">
-          <div class="tooltip" id="entropy-tip"></div>
-        </div>
-        <div class="mit-row" id="hist-meta" style="margin:8px 0 0"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h3 class="card-title" id="api-graph-title">DLL → API Capability Graph</h3>
-          <span class="muted" id="api-graph-hint">Click any node to isolate</span>
-        </div>
-        <div class="chart-box" id="api-graph-box"></div>
-        <div class="api-chip-list" id="api-graph-detail"></div>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="subtabs" id="detail-tabs">
-        <button class="btn active" data-tab="findings" type="button">Findings</button>
-        <button class="btn" data-tab="sections" type="button">Sections, Disasm &amp; Hex</button>
-        <button class="btn" data-tab="imports" type="button">Imports &amp; Exports</button>
-        <button class="btn" data-tab="artifacts" type="button">PE Internals &amp; Crypto</button>
-        <button class="btn" data-tab="resources" type="button">Resources &amp; Manifest</button>
-        <button class="btn" data-tab="strings" type="button">Strings &amp; IOCs</button>
-        <button class="btn" data-tab="yara" type="button">YARA Rule</button>
-        <button class="btn hidden" data-tab="diff" id="diff-tab-btn" type="button">Binary Diff</button>
-      </div>
-      <div id="tab-panel"></div>
-    </section>
+        <div class="dock-body" id="dock-body"></div>
+      </section>
+    </main>
   </div>
-</main>
+
+  <footer class="statusbar">
+    <div class="status-group" id="status-left">No binary loaded</div>
+    <div class="status-group" id="status-right"></div>
+  </footer>
+</div>
+
+<div class="drop-overlay" id="drop-overlay">Drop PE32 / PE32+ binaries (.exe, .dll, .sys) to analyze</div>
+<div class="toast" id="toast"></div>
 
 <script>
 const LIVE_MODE = __LIVE_MODE__;
@@ -199,1434 +705,1441 @@ const INITIAL_REPORTS = __INITIAL_REPORTS_JSON__;
 const state = {
   reports: Array.isArray(INITIAL_REPORTS) ? INITIAL_REPORTS : [],
   activeIdx: 0,
-  activeTab: "findings",
-  leftChartMode: "entropy",
-  disasmMode: "table",
-  customDisasm: null,
-  selectedHex: { kind: "entrypoint", secIdx: -1, offset: 0, label: "", hex: "", baseAddr: 0, fileSize: 0 },
-  binSearch: { mode: "hex", query: "", hits: null, truncated: false, error: "" },
-  graphFilter: null,
-  importQuery: "",
-  expandedDlls: new Set(),
+  railTab: "funcs",
+  railQuery: "",
+  railKind: "all",
+  railFuncs: [],
+  railFuncsTotal: 0,
+  railFuncsFiltered: 0,
+  railFuncsOffset: 0,
+  viewTab: "disasm",
+  disasmMode: "split",
+  disasmRva: null,
+  disasmMax: 96,
+  disasmData: null,
+  disasmSec: "",
+  entropyMode: "curve",
+  graphBucketFilter: null,
   showAllExports: false,
-  stringQuery: "",
-  iocFilter: "all",
-  yaraOpts: { imphash: true, ep: true, iocs: true, filesize: true },
+  exportQuery: "",
+  yaraOpts: { imphash: true, ep: true, pdb: true, iocs: true, filesize: true },
   diffBase: 0,
-  diffCand: 1
+  diffCand: 1,
+  diffData: null,
+  dockOpen: true,
+  dockTab: "hex",
+  hexOffset: 0,
+  hexData: null,
+  searchMode: "hex",
+  searchQuery: "4d 5a ?? 00",
+  searchData: null,
+  xrefRva: null,
+  xrefData: null,
 };
 
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function hex(n, pad) {
+  const s = (n >>> 0).toString(16);
+  return "0x" + (pad ? s.padStart(pad, "0") : s);
+}
+
+function fmtBytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1048576).toFixed(2) + " MB";
+}
+
+function basename(p) {
+  const parts = String(p || "").split(/[\\/]/);
+  return parts[parts.length - 1] || p;
+}
+
+function activeReport() {
+  if (!state.reports.length) return null;
+  if (state.activeIdx >= state.reports.length) state.activeIdx = state.reports.length - 1;
+  return state.reports[state.activeIdx];
+}
+
 let toastTimer = null;
-function showToast(msg, isInfo = false) {
-  const b = el("toast-banner"), m = el("toast-msg");
-  if (!b || !m) return;
-  b.classList.toggle("info", Boolean(isInfo));
-  m.textContent = msg;
-  b.classList.remove("hidden");
+function toast(msg, isErr) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = "toast show" + (isErr ? " err" : "");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => b.classList.add("hidden"), 5500);
+  toastTimer = setTimeout(() => { el.className = "toast"; }, 2800);
 }
 
-function authHeaders(extra = {}) {
-  return CSRF_TOKEN ? { ...extra, "X-PE-Lens-Token": CSRF_TOKEN } : extra;
-}
-
-function clampDiffIndices() {
-  const n = state.reports.length;
-  if (n < 2) { state.diffBase = 0; state.diffCand = 0; return; }
-  state.diffBase = Math.max(0, Math.min(state.diffBase, n - 1));
-  state.diffCand = Math.max(0, Math.min(state.diffCand, n - 1));
-  if (state.diffBase === state.diffCand) state.diffCand = (state.diffBase + 1) % n;
-}
-
-const el = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const fmtBytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(1)} KB` : `${(n/1048576).toFixed(2)} MB`;
-const hex = n => "0x" + Number(n >>> 0).toString(16);
-const hex64 = n => "0x" + BigInt(n || 0).toString(16);
-
-function init() {
-  if (LIVE_MODE) {
-    el("upload-btn").classList.remove("hidden");
-    el("export-html-btn").classList.remove("hidden");
-    el("quit-btn").classList.remove("hidden");
-    setupUpload();
-    el("export-html-btn").onclick = async () => {
-      const r = currentReport();
-      if (!r) return;
-      try {
-        const resp = await fetch(`/api/export-html?sha=${encodeURIComponent(r.sha256)}`);
-        if (!resp.ok) return;
-        const html = await resp.text();
-        downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), `${shortName(r.target)}.pe-lens.html`);
-      } catch {}
-    };
-    el("quit-btn").onclick = async () => {
-      try { await fetch("/api/shutdown", { method: "POST", headers: authHeaders() }); } catch {}
-      document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;font-family:var(--sans);color:var(--ink2)"><div><h2 style="color:var(--ink);margin:0 0 6px;text-align:center">pe-lens stopped</h2><p style="margin:0;text-align:center">You can close this window.</p></div></div>`;
-      setTimeout(() => window.close(), 200);
-    };
-  }
-  const tc = el("toast-close");
-  if (tc) tc.onclick = () => el("toast-banner").classList.add("hidden");
-  clampDiffIndices();
-  el("theme-btn").onclick = () => {
-    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-  };
-  el("export-json-btn").onclick = () => {
-    const r = currentReport();
-    if (!r) return;
-    downloadBlob(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }), `${shortName(r.target)}.pe-lens.json`);
-  };
-  el("mode-entropy").onclick = () => { state.leftChartMode = "entropy"; renderLeftChart(currentReport()); };
-  el("mode-hist").onclick = () => { state.leftChartMode = "hist"; renderLeftChart(currentReport()); };
-  el("detail-tabs").querySelectorAll("button").forEach(b => {
-    b.onclick = () => {
-      state.activeTab = b.dataset.tab;
-      updateTabButtons();
-      renderTabPanel();
-    };
-  });
-  resetHexToEntrypoint();
-  renderAll();
-}
-
-function downloadBlob(blob, filename) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
-
-function shortName(path) { return String(path || "binary").split(/[\\/]/).pop(); }
-function currentReport() { return state.reports[state.activeIdx] || null; }
-
-function resetHexToEntrypoint() {
-  const r = currentReport();
-  if (!r) return;
-  state.customDisasm = null;
-  state.selectedHex = {
-    kind: "entrypoint",
-    secIdx: -1,
-    offset: 0,
-    label: `Entrypoint bytes (RVA ${hex(r.pe.entry_point_rva)}, first 128B)`,
-    hex: r.pe.entry_bytes_hex || "",
-    baseAddr: r.pe.entry_point_rva,
-    fileSize: r.file_size
-  };
-}
-
-function updateHexViewInPlace() {
-  const lbl = el("hex-label");
-  const dump = el("hex-dump");
-  if (lbl && dump) {
-    lbl.textContent = state.selectedHex.label;
-    dump.textContent = formatHexDump(state.selectedHex.hex, state.selectedHex.baseAddr);
-    return true;
-  }
-  return false;
-}
-
-async function jumpHexToOffset(offset, titleHint, stayInPlace = false) {
-  const r = currentReport();
-  if (!r) return;
-  const switching = state.activeTab !== "sections";
-  state.activeTab = "sections";
-  updateTabButtons();
-  const off = Math.max(0, Math.min(r.file_size > 0 ? r.file_size - 1 : 0, Math.floor(offset)));
-  if (LIVE_MODE) {
-    try {
-      const resp = await fetch(`/api/hex?sha=${encodeURIComponent(r.sha256)}&offset=${off}&len=512`);
-      if (resp.ok) {
-        const d = await resp.json();
-        const rvaNote = d.rva !== null && d.rva !== undefined ? ` · RVA ${hex(d.rva)}` : "";
-        state.selectedHex = {
-          kind: "live",
-          secIdx: -1,
-          offset: d.offset,
-          label: `${titleHint || d.section} (offset ${hex(d.offset)}${rvaNote}, ${d.len}B of ${fmtBytes(d.file_size)})`,
-          hex: d.hex,
-          baseAddr: d.offset,
-          fileSize: d.file_size
-        };
-        if (stayInPlace && !switching && updateHexViewInPlace()) return;
-        renderTabPanel();
-        return;
-      } else {
-        const err = await resp.json().catch(() => ({}));
-        showToast(err.error || `Hex read failed (HTTP ${resp.status})`);
-      }
-    } catch (e) {
-      showToast(`Hex read failed: ${e.message}`);
-    }
-  }
-  const secIdx = r.pe.sections.findIndex(s => s.raw_size > 0 && off >= s.raw_offset && off < s.raw_offset + s.raw_size);
-  if (secIdx >= 0) {
-    const s = r.pe.sections[secIdx];
-    state.selectedHex = {
-      kind: "section",
-      secIdx,
-      offset: s.raw_offset,
-      label: `Section ${s.name} (offset ${hex(s.raw_offset)}, preview 256B) · BLAKE3 ${s.blake3.slice(0,24)}…`,
-      hex: s.preview_hex,
-      baseAddr: s.raw_offset,
-      fileSize: r.file_size
-    };
+function copyText(text, label) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast("Copied " + label)).catch(() => toast("Copy failed", true));
   } else {
-    resetHexToEntrypoint();
+    toast("Clipboard unavailable", true);
   }
-  if (stayInPlace && !switching && updateHexViewInPlace()) return;
-  renderTabPanel();
 }
 
-async function jumpHexToRva(rva, stayInPlace = false) {
-  const r = currentReport();
-  if (!r) return;
-  const switching = state.activeTab !== "sections";
-  state.activeTab = "sections";
-  updateTabButtons();
-  if (LIVE_MODE) {
-    try {
-      const resp = await fetch(`/api/hex?sha=${encodeURIComponent(r.sha256)}&rva=${rva}&len=512`);
-      if (resp.ok) {
-        const d = await resp.json();
-        state.selectedHex = {
-          kind: "live",
-          secIdx: -1,
-          offset: d.offset,
-          label: `RVA ${hex(rva)} → ${d.section} (offset ${hex(d.offset)}, ${d.len}B)`,
-          hex: d.hex,
-          baseAddr: d.offset,
-          fileSize: d.file_size
-        };
-        if (stayInPlace && !switching && updateHexViewInPlace()) return;
-        renderTabPanel();
-        return;
-      } else {
-        const err = await resp.json().catch(() => ({}));
-        showToast(err.error || `RVA ${hex(rva)} is not mapped to file bytes`);
-      }
-    } catch (e) {
-      showToast(`RVA lookup failed: ${e.message}`);
-    }
-  }
-  const sec = r.pe.sections.find(s => rva >= s.virtual_address && rva < s.virtual_address + Math.max(s.virtual_size, s.raw_size));
-  if (sec) jumpHexToOffset(sec.raw_offset + (rva - sec.virtual_address), sec.name, stayInPlace);
+function verdictClass(v) {
+  if (v === "packed-or-obfuscated") return "packed";
+  if (v === "hardened") return "hardened";
+  return "clean";
 }
 
-function setupUpload() {
-  const input = el("file-input");
-  const dz = el("dropzone");
-  const pick = () => input.click();
-  el("upload-btn").onclick = pick;
-  el("drop-pick-btn").onclick = pick;
-  input.onchange = () => { if (input.files?.length) uploadFiles([...input.files]); input.value = ""; };
-  ["dragenter","dragover"].forEach(ev => window.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("drag"); }));
-  ["dragleave","drop"].forEach(ev => window.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("drag"); }));
-  window.addEventListener("drop", e => { const files = e.dataTransfer?.files; if (files?.length) uploadFiles([...files]); });
+async function apiGet(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  const data = await res.json().catch(() => ({ error: "HTTP " + res.status }));
+  if (!res.ok) throw new Error(data.error || "Request failed");
+  return data;
 }
 
 async function uploadFiles(files) {
-  el("upload-error").textContent = "";
+  if (!LIVE_MODE) {
+    toast("Offline HTML report: run pe-lens locally to load new binaries", true);
+    return;
+  }
   for (const file of files) {
     try {
       const buf = await file.arrayBuffer();
-      const resp = await fetch(`/api/analyze?name=${encodeURIComponent(file.name)}`, {
+      const res = await fetch("/api/analyze?name=" + encodeURIComponent(file.name), {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/octet-stream" }),
-        body: buf
+        headers: { "X-PE-Lens-Token": CSRF_TOKEN },
+        body: buf,
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-      state.reports.push(data);
-      state.activeIdx = state.reports.length - 1;
-      state.graphFilter = null;
-      state.expandedDlls.clear();
-      state.showAllExports = false;
-      state.binSearch.hits = null;
-      state.binSearch.error = "";
-      resetHexToEntrypoint();
-      if (state.reports.length >= 2) {
-        state.diffBase = state.reports.length - 2;
-        state.diffCand = state.reports.length - 1;
+      const data = await res.json();
+      if (!res.ok) {
+        toast(file.name + ": " + (data.error || "parse failed"), true);
+        continue;
       }
-    } catch (err) {
-      const msg = `Analysis failed (${file.name}): ${err.message}`;
-      el("upload-error").textContent = msg;
-      showToast(msg);
+      const existing = state.reports.findIndex(r => r.sha256 === data.sha256);
+      if (existing >= 0) {
+        state.reports[existing] = data;
+        state.activeIdx = existing;
+      } else {
+        state.reports.push(data);
+        state.activeIdx = state.reports.length - 1;
+      }
+      resetSampleState();
+      toast("Loaded " + file.name + " (" + data.triage.verdict + ")");
+    } catch (e) {
+      toast("Upload failed: " + e.message, true);
     }
   }
   renderAll();
 }
 
-function renderAll() {
-  renderSampleTabs();
-  const r = currentReport();
-  el("dropzone").classList.toggle("hidden", !LIVE_MODE || Boolean(r));
-  el("workspace").classList.toggle("hidden", !r);
-  el("diff-tab-btn").classList.toggle("hidden", state.reports.length < 2);
+function resetSampleState() {
+  const r = activeReport();
+  state.railFuncs = r ? r.pe.functions.slice() : [];
+  state.railFuncsTotal = r ? r.pe.total_functions : 0;
+  state.railFuncsFiltered = state.railFuncs.length;
+  state.railFuncsOffset = 0;
+  state.disasmRva = r ? r.pe.entry_point_rva : null;
+  state.disasmData = r ? { disasm: r.pe.entry_disasm, cfg: r.pe.entry_cfg } : null;
+  state.disasmSec = r ? (r.pe.entry_section || "") : "";
+  state.graphBucketFilter = null;
+  state.hexOffset = 0;
+  state.hexData = null;
+  state.searchData = null;
+  state.xrefRva = r ? r.pe.entry_point_rva : null;
+  state.xrefData = null;
+  state.diffData = null;
+  if (r && LIVE_MODE) {
+    loadFunctionsPage(false);
+    loadHex({ offset: 0 });
+  }
+}
+
+async function loadFunctionsPage(append) {
+  const r = activeReport();
+  if (!r || !LIVE_MODE) return;
+  const off = append ? state.railFuncs.length : 0;
+  const url = "/api/functions?sha=" + encodeURIComponent(r.sha256)
+    + "&q=" + encodeURIComponent(state.railQuery)
+    + "&kind=" + encodeURIComponent(state.railKind)
+    + "&offset=" + off + "&limit=200";
+  try {
+    const data = await apiGet(url);
+    if (activeReport() !== r) return;
+    state.railFuncsTotal = data.total;
+    state.railFuncsFiltered = data.filtered;
+    state.railFuncs = append ? state.railFuncs.concat(data.functions) : data.functions;
+    if (state.railTab === "funcs") renderRailList();
+  } catch (_) {}
+}
+
+async function loadDisasm(rva) {
+  const r = activeReport();
   if (!r) return;
-  renderGauge(r);
-  renderOverview(r);
-  renderMemoryMap(r);
-  renderLeftChart(r);
-  renderApiGraph(r);
-  updateTabButtons();
-  renderTabPanel();
+  state.disasmRva = rva >>> 0;
+  state.viewTab = "disasm";
+  if (!LIVE_MODE) {
+    if (state.disasmRva === r.pe.entry_point_rva) {
+      state.disasmData = { disasm: r.pe.entry_disasm, cfg: r.pe.entry_cfg };
+      state.disasmSec = r.pe.entry_section || "";
+    } else {
+      toast("Offline export only embeds EntryPoint disassembly", true);
+    }
+    renderAll();
+    return;
+  }
+  try {
+    const data = await apiGet(
+      "/api/disasm?sha=" + encodeURIComponent(r.sha256)
+      + "&rva=" + hex(state.disasmRva)
+      + "&max=" + state.disasmMax
+    );
+    state.disasmData = { disasm: data.disasm || [], cfg: data.cfg || null };
+    state.disasmSec = data.section || "";
+    renderViewTabs();
+    renderViewport();
+    renderRailList();
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
-function renderSampleTabs() {
-  const wrap = el("sample-tabs");
-  if (!state.reports.length) { wrap.innerHTML = ""; return; }
-  wrap.innerHTML = state.reports.map((r, i) => `
-    <span class="sample-tab ${i === state.activeIdx ? "active" : ""}">
-      <button type="button" data-idx="${i}" style="border:none;background:transparent;padding:0;display:inline-flex;align-items:center;gap:6px">
-        ${esc(shortName(r.target))} <span class="mono muted">${r.triage.score}</span>
-      </button>
-      ${LIVE_MODE ? `<button type="button" class="close-x" data-close="${i}" title="Close sample">×</button>` : ""}
-    </span>`).join("");
-  wrap.querySelectorAll("button[data-idx]").forEach(b => {
-    b.onclick = () => {
-      state.activeIdx = Number(b.dataset.idx);
-      state.graphFilter = null;
-      state.expandedDlls.clear();
-      state.showAllExports = false;
-      state.binSearch.hits = null;
-      state.binSearch.error = "";
-      resetHexToEntrypoint();
-      renderAll();
-    };
-  });
-  wrap.querySelectorAll("button[data-close]").forEach(b => {
-    b.onclick = e => {
-      e.stopPropagation();
-      const idx = Number(b.dataset.close);
-      state.reports.splice(idx, 1);
-      if (state.activeIdx >= state.reports.length) state.activeIdx = Math.max(0, state.reports.length - 1);
-      if (state.activeTab === "diff" && state.reports.length < 2) state.activeTab = "findings";
-      clampDiffIndices();
-      state.binSearch.hits = null;
-      state.binSearch.error = "";
-      resetHexToEntrypoint();
-      renderAll();
-    };
-  });
+async function loadHex(opts) {
+  const r = activeReport();
+  if (!r) return;
+  if (!LIVE_MODE) {
+    state.hexData = null;
+    renderDock();
+    return;
+  }
+  const q = opts.rva != null
+    ? "&rva=" + hex(opts.rva >>> 0)
+    : "&offset=" + Math.max(0, opts.offset || 0);
+  try {
+    const data = await apiGet("/api/hex?sha=" + encodeURIComponent(r.sha256) + q + "&len=512");
+    state.hexOffset = data.offset;
+    state.hexData = data;
+    renderDock();
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
-function renderGauge(r) {
-  const score = r.triage.score;
-  const color = score >= 50 ? "var(--bad)" : score >= 20 ? "var(--warn)" : "var(--ok)";
-  const radius = 58, circ = 2 * Math.PI * radius;
-  const dash = circ * (1 - score / 100);
-  el("gauge-card").innerHTML = `
-    <svg width="146" height="146" viewBox="0 0 146 146">
-      <circle cx="73" cy="73" r="${radius}" fill="none" stroke="var(--bd)" stroke-width="10"/>
-      <circle cx="73" cy="73" r="${radius}" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round"
-        stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dash.toFixed(1)}" transform="rotate(-90 73 73)"/>
-      <text x="73" y="71" text-anchor="middle" fill="var(--ink)" font-family="var(--mono)" font-size="30" font-weight="600">${score}</text>
-      <text x="73" y="92" text-anchor="middle" fill="var(--ink3)" font-family="var(--mono)" font-size="11">/ 100 TRIAGE</text>
-    </svg>
-    <span class="verdict ${esc(r.triage.verdict)}">${esc(r.triage.verdict)}</span>
-    <span class="muted">${r.triage.findings.length} finding(s) · ${Object.keys(r.triage.capabilities).length} buckets · ${(r.crypto_constants||[]).length} crypto</span>`;
+async function runPatternSearch() {
+  const r = activeReport();
+  if (!r || !LIVE_MODE) {
+    toast("Binary pattern search requires live mode", true);
+    return;
+  }
+  try {
+    const data = await apiGet(
+      "/api/search?sha=" + encodeURIComponent(r.sha256)
+      + "&mode=" + encodeURIComponent(state.searchMode)
+      + "&q=" + encodeURIComponent(state.searchQuery)
+    );
+    state.searchData = data;
+    renderDock();
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
-function sigClass(kind) {
-  if (kind === "packer") return "bad";
-  if (kind === "protector") return "warn";
-  if (kind === "runtime") return "purple";
-  return "info";
+async function loadXrefs(rva) {
+  const r = activeReport();
+  if (!r) return;
+  state.xrefRva = rva >>> 0;
+  state.dockOpen = true;
+  state.dockTab = "xrefs";
+  if (!LIVE_MODE) {
+    toast("Live code xrefs require local server mode", true);
+    renderDock();
+    return;
+  }
+  try {
+    const data = await apiGet(
+      "/api/xrefs?sha=" + encodeURIComponent(r.sha256) + "&rva=" + hex(state.xrefRva)
+    );
+    state.xrefData = data;
+    renderDock();
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
-function renderOverview(r) {
-  const pe = r.pe;
-  const m = pe.mitigations;
-  const sigs = r.triage.signatures || [];
+async function loadDiff() {
+  if (state.reports.length < 2) {
+    state.diffData = null;
+    return;
+  }
+  const base = state.reports[state.diffBase] || state.reports[0];
+  const cand = state.reports[state.diffCand] || state.reports[1];
+  if (LIVE_MODE) {
+    try {
+      state.diffData = await apiGet(
+        "/api/diff?base=" + encodeURIComponent(base.sha256)
+        + "&cand=" + encodeURIComponent(cand.sha256)
+      );
+      renderViewport();
+      return;
+    } catch (_) {}
+  }
+  state.diffData = computeClientDiff(base, cand);
+  renderViewport();
+}
+
+function computeClientDiff(base, cand) {
+  const bSecs = new Map(base.pe.sections.map(s => [s.name, s]));
+  const cSecs = new Map(cand.pe.sections.map(s => [s.name, s]));
+  const added_sections = [...cSecs.keys()].filter(k => !bSecs.has(k));
+  const removed_sections = [...bSecs.keys()].filter(k => !cSecs.has(k));
+  const section_deltas = [];
+  for (const [k, cs] of cSecs.entries()) {
+    const bs = bSecs.get(k);
+    if (bs) {
+      section_deltas.push({
+        name: k,
+        baseline_entropy: bs.entropy,
+        candidate_entropy: cs.entropy,
+        entropy_delta: Math.round((cs.entropy - bs.entropy) * 1000) / 1000,
+        raw_size_delta: cs.raw_size - bs.raw_size,
+        permissions_changed: bs.permissions !== cs.permissions,
+        hash_changed: bs.blake3 !== cs.blake3,
+      });
+    }
+  }
+  const impSet = r => new Set(
+    r.pe.imports.concat(r.pe.delay_imports).flatMap(d => d.functions.map(f => d.dll.toLowerCase() + "!" + f))
+  );
+  const bi = impSet(base), ci = impSet(cand);
+  const bc = new Set(Object.keys(base.triage.capabilities));
+  const cc = new Set(Object.keys(cand.triage.capabilities));
+  const mitFlags = ["aslr", "high_entropy_va", "dep", "cfg", "cet_compat", "gs_cookie", "force_integrity", "no_seh"];
+  const mitigation_deltas = mitFlags
+    .filter(k => base.pe.mitigations[k] !== cand.pe.mitigations[k])
+    .map(k => ({ flag: k.toUpperCase(), baseline: base.pe.mitigations[k], candidate: cand.pe.mitigations[k] }));
+  return {
+    baseline: base.target,
+    candidate: cand.target,
+    size_delta: cand.file_size - base.file_size,
+    score_delta: cand.triage.score - base.triage.score,
+    baseline_verdict: base.triage.verdict,
+    candidate_verdict: cand.triage.verdict,
+    imphash_changed: base.pe.imphash !== cand.pe.imphash,
+    authentihash_changed: base.pe.authentihash !== cand.pe.authentihash,
+    rich_changed: (base.pe.rich_header && base.pe.rich_header.hash_blake3) !== (cand.pe.rich_header && cand.pe.rich_header.hash_blake3),
+    mitigation_deltas,
+    added_sections,
+    removed_sections,
+    section_deltas,
+    section_byte_diffs: [],
+    entry_disasm_diff: [],
+    added_imports: [...ci].filter(x => !bi.has(x)),
+    removed_imports: [...bi].filter(x => !ci.has(x)),
+    added_capabilities: [...cc].filter(x => !bc.has(x)),
+    removed_capabilities: [...bc].filter(x => !cc.has(x)),
+  };
+}
+
+function renderTopbar() {
+  const r = activeReport();
+  const tabsEl = document.getElementById("sample-tabs");
+  tabsEl.innerHTML = state.reports.map((rep, idx) => {
+    const vc = verdictClass(rep.triage.verdict);
+    return '<div class="sample-tab' + (idx === state.activeIdx ? ' active' : '') + '" data-sample="' + idx + '">'
+      + '<span class="sample-dot dot-' + vc + '"></span>'
+      + '<span>' + esc(basename(rep.target)) + '</span>'
+      + '<span style="color:var(--ink3)">' + rep.triage.score + '</span>'
+      + (state.reports.length > 1 ? '<button class="tab-x" data-close="' + idx + '" title="Close">&times;</button>' : '')
+      + '</div>';
+  }).join("");
+
+  document.getElementById("btn-open").style.display = LIVE_MODE ? "" : "none";
+  document.getElementById("btn-quit").style.display = LIVE_MODE ? "" : "none";
+  document.getElementById("btn-export-html").disabled = !r;
+  document.getElementById("btn-export-json").disabled = !r;
+  const dockBtn = document.getElementById("btn-dock-toggle");
+  dockBtn.classList.toggle("active", state.dockOpen && !!r);
+  dockBtn.disabled = !r;
+}
+
+function renderTelemetry() {
+  const bar = document.getElementById("telem-bar");
+  const r = activeReport();
+  if (!r) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  const vc = verdictClass(r.triage.verdict);
+  const m = r.pe.mitigations;
   const mits = [
-    ["ASLR", m.aslr], ["High-Entropy VA", m.high_entropy_va], ["DEP / NX", m.dep],
-    ["CFG", m.cfg], ["CET", m.cet_compat], ["GS", m.gs_cookie],
-    ["ForceIntegrity", m.force_integrity], ["NoSEH", m.no_seh],
-    ["Authenticode", pe.authenticode_size > 0]
-  ];
-  const hashes = [
-    ["SHA-256", r.sha256],
-    ["BLAKE3", r.blake3],
-    ["Imphash", pe.imphash || "none"]
-  ];
-  if (pe.pdb_path) {
-    const pdbExtra = pe.pdb_guid ? `${pe.pdb_path}  [GUID ${pe.pdb_guid} · age ${pe.pdb_age ?? 0}]` : pe.pdb_path;
-    hashes.push(["PDB", pdbExtra]);
-  }
-
-  const csumBadge = pe.checksum_stored === 0
-    ? `<span class="pill off">CheckSum: none</span>`
-    : pe.checksum_valid
-      ? `<span class="pill on">CheckSum: ${hex(pe.checksum_stored)} valid</span>`
-      : `<span class="pill warn">CheckSum: ${hex(pe.checksum_stored)} != ${hex(pe.checksum_computed)}</span>`;
-
-  const tsBadge = pe.is_repro
-    ? `<span class="pill purple">REPRO build</span>`
-    : `<span class="pill info">${esc(pe.timestamp_utc)}</span>`;
-
-  const signers = pe.authenticode?.signer_hints || [];
-
-  el("overview-card").innerHTML = `
-    <div class="card-head">
-      <h3 class="card-title mono">${esc(shortName(r.target))}</h3>
-      <span class="muted">${esc(pe.format)} · ${esc(pe.machine)} · ${esc(pe.subsystem)}${pe.is_dll ? " · DLL" : ""}${pe.is_dotnet ? " · CLR" : ""}</span>
-    </div>
-    <div class="mit-row">
-      ${sigs.map(s => `<span class="pill ${sigClass(s.kind)}" title="${esc(s.evidence)}">${esc(s.name)} <span style="opacity:.65">(${esc(s.kind)})</span></span>`).join("")}
-      ${tsBadge}
-      ${csumBadge}
-      ${signers.slice(0,2).map(cn => `<span class="pill on" title="Authenticode signer">Sig: ${esc(cn)}</span>`).join("")}
-    </div>
-    <div class="kv-grid">
-      <div class="kv"><span class="k">File Size</span><span class="v">${fmtBytes(r.file_size)}</span></div>
-      <div class="kv"><span class="k">Entry Point</span><span class="v">${hex(pe.entry_point_rva)} (${esc(pe.entry_section || "unmapped")})</span></div>
-      <div class="kv"><span class="k">Imports / Delay</span><span class="v">${pe.total_imports} / ${pe.total_delay_imports}</span></div>
-      <div class="kv"><span class="k">Exports / Relocs / TLS</span><span class="v">${pe.exports.total_exports} / ${pe.relocations.entries} / ${pe.tls_callbacks.length}</span></div>
-    </div>
-    <div class="mit-row">${mits.map(([k,on]) => `<span class="pill ${on?"on":"off"}">${on?"●":"○"} ${k}</span>`).join("")}</div>
-    <div class="hashes">${hashes.map(([k,v]) => `
-      <div class="hash-row">
-        <span class="lbl">${k}</span>
-        <span class="val" title="${esc(v)}">${esc(v)}</span>
-        <button class="copy-btn" data-copy="${esc(v)}" type="button">Copy</button>
-      </div>`).join("")}
-    </div>`;
-
-  el("overview-card").querySelectorAll(".copy-btn").forEach(b => {
-    b.onclick = async () => {
-      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200); } catch {}
-    };
-  });
-}
-
-function sectionColor(s) {
-  if (s.is_rwx || s.entropy >= 7.2) return "#dc2626";
-  if (s.entropy >= 6.8) return "#d97706";
-  if (s.is_executable) return "#2563eb";
-  if (s.is_writable) return "#7c3aed";
-  return "#374151";
-}
-
-function renderMemoryMap(r) {
-  const segs = [{ kind: "offset", offset: 0, secIdx: -1, name: "headers", size: Math.max(1, r.pe.headers_size), color: "#4b5563", info: `Headers (${fmtBytes(r.pe.headers_size)})` }];
-  r.pe.sections.forEach((s, idx) => {
-    segs.push({ kind: "section", offset: s.raw_offset, secIdx: idx, name: s.name, size: Math.max(1, s.raw_size || s.virtual_size), color: sectionColor(s), info: `${s.name} ${s.permissions} · ent ${s.entropy.toFixed(2)}` });
-  });
-  if (r.pe.authenticode) {
-    segs.push({ kind: "offset", offset: r.pe.authenticode.offset, secIdx: -1, name: "sig", size: r.pe.authenticode.size, color: "#059669", info: `Authenticode (${fmtBytes(r.pe.authenticode.size)})` });
-  }
-  if (r.pe.overlay) {
-    segs.push({ kind: "offset", offset: r.pe.overlay.offset, secIdx: -1, name: "overlay", size: r.pe.overlay.size, color: r.pe.overlay.entropy >= 6.8 ? "#dc2626" : "#6b7280", info: `Overlay (${r.pe.overlay.location}, ${fmtBytes(r.pe.overlay.size)}, ent ${r.pe.overlay.entropy.toFixed(2)})` });
-  }
-  const total = segs.reduce((a, b) => a + b.size, 0) || 1;
-  el("mem-bar").innerHTML = segs.map((s, idx) => {
-    const pct = Math.max(2.2, (s.size / total) * 100);
-    return `<div class="mem-seg" data-seg="${idx}" style="width:${pct.toFixed(2)}%;background:${s.color}" title="${esc(s.info)}">${pct > 6 ? esc(s.name) : ""}</div>`;
-  }).join("");
-  el("mem-legend").innerHTML = segs.map(s =>
-    `<span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${s.color};margin-right:4px"></span>${esc(s.name)} <span class="mono muted">${fmtBytes(s.size)}</span></span>`
+    ["ASLR", m.aslr], ["DEP", m.dep], ["CFG", m.cfg], ["CET", m.cet_compat], ["GS", m.gs_cookie]
+  ].map(([k, on]) => '<span class="mit-flag' + (on ? ' on' : '') + '">' + k + '</span>').join("");
+  const sigs = r.triage.signatures.map(s =>
+    '<span class="sig-chip ' + esc(s.kind) + '" title="' + esc(s.evidence) + '">' + esc(s.name) + '</span>'
   ).join("");
-  el("mem-bar").querySelectorAll(".mem-seg").forEach(seg => {
-    seg.onclick = () => {
-      const s = segs[Number(seg.dataset.seg)];
-      jumpHexToOffset(s.offset, s.name);
-    };
+  const imp = r.pe.imphash ? '<span class="hash-chip" data-copy="' + esc(r.pe.imphash) + '" data-label="imphash">imp:' + esc(r.pe.imphash.slice(0, 10)) + '</span>' : "";
+  const auth = r.pe.authentihash ? '<span class="hash-chip" data-copy="' + esc(r.pe.authentihash) + '" data-label="authentihash">auth:' + esc(r.pe.authentihash.slice(0, 10)) + '</span>' : "";
+
+  bar.innerHTML =
+    '<span class="verdict-tag v-' + vc + '">' + esc(r.triage.verdict.toUpperCase()) + ' ' + r.triage.score + '/100</span>'
+    + '<span class="t-kv"><b>' + esc(r.pe.format) + '</b> ' + esc(r.pe.machine) + '</span>'
+    + '<span class="t-kv">' + esc(r.pe.subsystem) + (r.pe.is_dll ? ' DLL' : '') + '</span>'
+    + '<span class="t-kv">EP <b>' + hex(r.pe.entry_point_rva) + '</b></span>'
+    + '<span class="vsep"></span>' + mits
+    + (sigs ? '<span class="vsep"></span>' + sigs : '')
+    + '<span class="vsep"></span>'
+    + '<span class="hash-chip" data-copy="' + esc(r.sha256) + '" data-label="SHA-256">sha:' + esc(r.sha256.slice(0, 12)) + '</span>'
+    + imp + auth;
+}
+
+function renderRailControls() {
+  const kindSel = document.getElementById("rail-kind");
+  kindSel.style.display = state.railTab === "funcs" ? "" : "none";
+  kindSel.value = state.railKind;
+  document.querySelectorAll(".rail-tab").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.rail === state.railTab);
   });
 }
 
-function renderLeftChart(r) {
+function renderRailList() {
+  const r = activeReport();
+  const meta = document.getElementById("rail-meta");
+  const list = document.getElementById("rail-list");
   if (!r) return;
-  el("mode-entropy").classList.toggle("active", state.leftChartMode === "entropy");
-  el("mode-hist").classList.toggle("active", state.leftChartMode === "hist");
-  if (state.leftChartMode === "hist") {
-    el("chart-left-title").textContent = "Byte Frequency Histogram (0x00–0xFF)";
-    renderHistogramChart(r);
-  } else {
-    el("chart-left-title").textContent = "Sliding-Window Entropy Curve";
-    el("hist-meta").innerHTML = `<span class="muted">Thresholds: 6.8 elevated · 7.2 packed · Click curve to jump to Hex Browser</span>`;
-    renderEntropyChart(r);
-  }
-}
+  const q = state.railQuery.trim().toLowerCase();
 
-function renderHistogramChart(r) {
-  const h = r.byte_histogram;
-  const box = el("entropy-chart-box");
-  const tip = el("entropy-tip");
-  if (!h || !h.bins || !h.bins.length) { box.innerHTML = `<p class="muted">No histogram data.</p>`; return; }
-  const W = 620, H = 225, padL = 36, padR = 12, padT = 14, padB = 26;
-  const pw = W - padL - padR, ph = H - padT - padB;
-  const nonZeroMax = Math.max(...h.bins.slice(1), 1);
-  const maxVal = Math.max(h.bins[0] > nonZeroMax * 4 ? nonZeroMax * 2 : h.bins[0], nonZeroMax, 1);
-  const bw = pw / 256;
-  const bars = h.bins.map((c, i) => {
-    const bh = Math.min(ph, (c / maxVal) * ph);
-    const x = padL + i * bw;
-    const y = padT + ph - bh;
-    const fill = i === 0 ? "#64748b" : (i >= 0x20 && i <= 0x7e) ? "#60a5fa" : i >= 0x80 ? "#a78bfa" : "#f59e0b";
-    return `<rect x="${x.toFixed(2)}" y="${y.toFixed(1)}" width="${Math.max(1.2, bw - 0.3).toFixed(2)}" height="${bh.toFixed(1)}" fill="${fill}" fill-opacity="0.82"/>`;
-  }).join("");
-  const ticks = [0, 0x20, 0x40, 0x60, 0x80, 0xa0, 0xc0, 0xe0, 0xff].map(v => {
-    const x = padL + (v / 255) * pw;
-    return `<text x="${x.toFixed(1)}" y="${H-8}" text-anchor="middle" fill="var(--ink3)" font-family="var(--mono)" font-size="9">0x${v.toString(16).padStart(2,"0")}</text>`;
-  }).join("");
-  box.innerHTML = `<svg class="chart-svg" id="hist-svg" viewBox="0 0 ${W} ${H}">
-    <line x1="${padL}" y1="${padT+ph}" x2="${W-padR}" y2="${padT+ph}" stroke="var(--bd)"/>
-    ${bars}${ticks}
-    <rect id="hist-hit" x="${padL}" y="${padT}" width="${pw}" height="${ph}" fill="transparent"/>
-  </svg>`;
-  box.appendChild(tip);
-  const hit = el("hist-hit"), svg = el("hist-svg");
-  hit.onmousemove = e => {
-    const rect = svg.getBoundingClientRect();
-    const sx = ((e.clientX - rect.left) / rect.width) * W;
-    const bin = Math.min(255, Math.max(0, Math.floor(((sx - padL) / pw) * 256)));
-    const count = h.bins[bin] || 0;
-    const ch = bin >= 0x20 && bin <= 0x7e ? ` '${String.fromCharCode(bin)}'` : "";
-    tip.style.display = "block";
-    tip.textContent = `0x${bin.toString(16).padStart(2,"0")}${ch} · ${count} bytes (${((count / Math.max(1, r.file_size)) * 100).toFixed(2)}%)`;
-    tip.style.left = `${Math.min(rect.width - 200, Math.max(8, e.clientX - rect.left + 12))}px`;
-    tip.style.top = `${Math.max(6, e.clientY - rect.top - 30)}px`;
-  };
-  hit.onmouseleave = () => { tip.style.display = "none"; };
-
-  const chiBadge = h.chi_square < 400 ? "bad" : h.chi_square < 2000 ? "warn" : "info";
-  el("hist-meta").innerHTML = `
-    <span class="pill">NULL: ${h.null_pct.toFixed(1)}%</span>
-    <span class="pill info">ASCII: ${h.ascii_pct.toFixed(1)}%</span>
-    <span class="pill purple">High (0x80+): ${h.high_pct.toFixed(1)}%</span>
-    <span class="pill ${chiBadge}">χ² = ${h.chi_square.toFixed(1)}${h.chi_square < 400 ? " (uniform/encrypted)" : ""}</span>`;
-}
-
-function renderEntropyChart(r) {
-  const pts = r.entropy_profile || [];
-  const box = el("entropy-chart-box");
-  const tip = el("entropy-tip");
-  if (!pts.length) { box.innerHTML = `<p class="muted">No entropy samples.</p>`; return; }
-
-  const W = 620, H = 225, padL = 36, padR = 14, padT = 16, padB = 26;
-  const pw = W - padL - padR, ph = H - padT - padB;
-  const maxOff = Math.max(1, r.file_size);
-  const xOf = off => padL + (off / maxOff) * pw;
-  const yOf = e => padT + ph - (Math.min(8, Math.max(0, e)) / 8) * ph;
-
-  const line = pts.map((p, i) => `${i===0?"M":"L"}${xOf(p.offset).toFixed(1)},${yOf(p.entropy).toFixed(1)}`).join(" ");
-  const area = `${line} L${xOf(pts[pts.length-1].offset).toFixed(1)},${(padT+ph).toFixed(1)} L${xOf(pts[0].offset).toFixed(1)},${(padT+ph).toFixed(1)} Z`;
-
-  let lastLblX = -999;
-  const secMarks = r.pe.sections.filter(s => s.raw_size > 0).map(s => {
-    const x = xOf(s.raw_offset);
-    const wPx = (s.raw_size / maxOff) * pw;
-    const estLabelW = s.name.length * 5.6 + 8;
-    const showLabel = wPx >= 36 && (x - lastLblX) >= 42 && (x + estLabelW) <= (W - padR);
-    if (showLabel) lastLblX = x + estLabelW;
-    return `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${padT+ph}" stroke="var(--bd)" stroke-dasharray="2 3"/>` +
-           (showLabel ? `<text x="${(x+4).toFixed(1)}" y="${padT+10}" fill="var(--ink3)" font-family="var(--mono)" font-size="9">${esc(s.name)}</text>` : "");
-  }).join("");
-
-  const yGrid = [0,2,4,6,8].map(v => {
-    const y = yOf(v);
-    return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W-padR}" y2="${y.toFixed(1)}" stroke="var(--bd)"/>
-            <text x="${padL-6}" y="${(y+3).toFixed(1)}" text-anchor="end" fill="var(--ink3)" font-family="var(--mono)" font-size="9.5">${v}</text>`;
-  }).join("");
-
-  box.innerHTML = `
-    <svg class="chart-svg" id="ent-svg" viewBox="0 0 ${W} ${H}">
-      <defs><linearGradient id="entGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#60a5fa" stop-opacity="0.32"/><stop offset="100%" stop-color="#60a5fa" stop-opacity="0.02"/></linearGradient></defs>
-      ${yGrid}
-      ${secMarks}
-      <line x1="${padL}" y1="${yOf(6.8).toFixed(1)}" x2="${W-padR}" y2="${yOf(6.8).toFixed(1)}" stroke="var(--warn)" stroke-dasharray="4 4" stroke-opacity="0.7"/>
-      <line x1="${padL}" y1="${yOf(7.2).toFixed(1)}" x2="${W-padR}" y2="${yOf(7.2).toFixed(1)}" stroke="var(--bad)" stroke-dasharray="4 4" stroke-opacity="0.8"/>
-      <path d="${area}" fill="url(#entGrad)"/>
-      <path d="${line}" fill="none" stroke="#60a5fa" stroke-width="1.8"/>
-      <line id="ent-cursor" x1="0" y1="${padT}" x2="0" y2="${padT+ph}" stroke="var(--ink2)" stroke-dasharray="2 2" style="display:none"/>
-      <circle id="ent-dot" cx="0" cy="0" r="3.5" fill="var(--ink)" style="display:none"/>
-      <rect id="ent-hit" x="${padL}" y="${padT}" width="${pw}" height="${ph}" fill="transparent" style="cursor:crosshair"/>
-    </svg>`;
-  box.appendChild(tip);
-
-  const hit = el("ent-hit"), cursor = el("ent-cursor"), dot = el("ent-dot"), svg = el("ent-svg");
-  let lastPt = null;
-  hit.onmousemove = e => {
-    const rect = svg.getBoundingClientRect();
-    const sx = ((e.clientX - rect.left) / rect.width) * W;
-    const ratio = Math.min(1, Math.max(0, (sx - padL) / pw));
-    const idx = Math.min(pts.length - 1, Math.round(ratio * (pts.length - 1)));
-    const pt = pts[idx];
-    lastPt = pt;
-    const cx = xOf(pt.offset), cy = yOf(pt.entropy);
-    cursor.setAttribute("x1", cx); cursor.setAttribute("x2", cx); cursor.style.display = "block";
-    dot.setAttribute("cx", cx); dot.setAttribute("cy", cy); dot.style.display = "block";
-    tip.style.display = "block";
-    tip.textContent = `${hex(pt.offset)} · ${pt.section} · ${pt.entropy.toFixed(2)} bits/B`;
-    tip.style.left = `${Math.min(rect.width - 190, Math.max(8, e.clientX - rect.left + 12))}px`;
-    tip.style.top = `${Math.max(6, e.clientY - rect.top - 32)}px`;
-  };
-  hit.onclick = () => { if (lastPt) jumpHexToOffset(lastPt.offset, lastPt.section); };
-  hit.onmouseleave = () => { cursor.style.display = "none"; dot.style.display = "none"; tip.style.display = "none"; };
-}
-
-function renderApiGraph(r) {
-  const g = r.triage.api_graph;
-  const box = el("api-graph-box");
-  const detail = el("api-graph-detail");
-  const linkedDllNames = new Set(g.links.map(l => l.dll));
-  const dlls = g.dlls
-    .filter(d => linkedDllNames.has(d.name))
-    .sort((a, b) => (b.tagged_count - a.tagged_count) || (b.import_count - a.import_count))
-    .slice(0, 10);
-  const buckets = g.buckets;
-
-  if (!buckets.length || !dlls.length) {
-    el("api-graph-title").textContent = "Top Imported DLLs";
-    el("api-graph-hint").textContent = "No flagged capability APIs";
-    const top = [...g.dlls].sort((a,b) => b.import_count - a.import_count).slice(0, 8);
-    if (!top.length) { box.innerHTML = `<p class="muted">No static imports detected (possible zero-IAT loader).</p>`; detail.innerHTML = ""; return; }
-    const maxC = Math.max(...top.map(d => d.import_count), 1);
-    const W = 540, rowH = 26, H = top.length * rowH + 16;
-    box.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}">${top.map((d,i) => {
-      const y = 8 + i * rowH, bw = Math.max(6, (d.import_count / maxC) * 290);
-      return `<text x="6" y="${y+15}" fill="var(--ink2)" font-family="var(--mono)" font-size="11">${esc(d.name.slice(0,26))}</text>
-              <rect x="200" y="${y+4}" width="${bw.toFixed(1)}" height="14" rx="4" fill="#60a5fa" fill-opacity="0.75"/>
-              <text x="${(208+bw).toFixed(1)}" y="${y+15}" fill="var(--ink3)" font-family="var(--mono)" font-size="11">${d.import_count}</text>`;
-    }).join("")}</svg>`;
-    detail.innerHTML = "";
+  if (state.railTab === "funcs") {
+    let items = LIVE_MODE ? state.railFuncs : r.pe.functions.filter(f => {
+      if (state.railKind !== "all" && f.kind !== state.railKind) return false;
+      if (!q) return true;
+      return (f.name || "").toLowerCase().includes(q) || hex(f.rva).includes(q) || f.kind.includes(q);
+    });
+    const shownCount = items.length;
+    const totalCount = LIVE_MODE ? state.railFuncsFiltered : items.length;
+    meta.innerHTML = '<span>' + shownCount + ' / ' + (LIVE_MODE ? state.railFuncsTotal : r.pe.total_functions) + ' funcs</span>'
+      + '<span>' + esc(r.pe.machine) + '</span>';
+    let html = items.map(f => {
+      const label = f.name ? f.name : "sub_" + (f.rva >>> 0).toString(16);
+      const act = state.disasmRva === f.rva ? " active" : "";
+      const sz = f.size > 0 ? f.size + "B" : "";
+      return '<div class="rail-row' + act + '" data-fn-rva="' + f.rva + '">'
+        + '<span class="rail-main"><span class="kind-dot kind-' + esc(f.kind) + '">' + esc(f.kind.slice(0, 3)) + '</span>' + esc(label) + '</span>'
+        + '<span class="rail-sub">' + (sz || hex(f.rva)) + '</span>'
+        + '</div>';
+    }).join("");
+    if (LIVE_MODE && shownCount < totalCount) {
+      html += '<div style="padding:6px;text-align:center"><button class="tb-btn" id="btn-more-funcs">Load more (' + (totalCount - shownCount) + ' remaining)</button></div>';
+    }
+    list.innerHTML = html || '<div style="padding:10px;color:var(--ink3)">No matching functions</div>';
     return;
   }
 
-  el("api-graph-title").textContent = "DLL → API Capability Graph";
-  el("api-graph-hint").textContent = state.graphFilter ? `Filtered: ${state.graphFilter.label} (click to reset)` : "Click a node or API pill";
+  if (state.railTab === "secs") {
+    const secs = r.pe.sections.filter(s => !q || s.name.toLowerCase().includes(q) || s.permissions.toLowerCase().includes(q));
+    meta.innerHTML = '<span>' + secs.length + ' sections</span><span>RVA / Ent</span>';
+    list.innerHTML = secs.map(s => {
+      const pct = Math.min(100, (s.entropy / 8) * 100).toFixed(0);
+      const cls = s.entropy >= 7.2 || s.is_rwx ? "high" : s.entropy >= 6.8 ? "warn" : "";
+      return '<div class="rail-row" data-sec-off="' + s.raw_offset + '" data-sec-rva="' + s.virtual_address + '">'
+        + '<span class="rail-main"><b>' + esc(s.name) + '</b> <span style="color:var(--ink3)">' + esc(s.permissions) + '</span></span>'
+        + '<span style="display:flex;align-items:center;gap:5px"><span class="sec-mini-bar"><span class="sec-mini-fill ' + cls + '" style="width:' + pct + '%"></span></span>'
+        + '<span class="rail-sub">' + s.entropy.toFixed(2) + '</span></span>'
+        + '</div>';
+    }).join("");
+    return;
+  }
 
-  const W = 560, rows = Math.max(dlls.length, buckets.length, 3), H = Math.max(220, rows * 34 + 24);
-  const dllPos = {}, bktPos = {};
-  const riskCol = rk => rk === "high" ? "#f87171" : rk === "medium" ? "#f59e0b" : "#60a5fa";
-
-  dlls.forEach((d, i) => { dllPos[d.name] = { x: 185, y: 24 + ((i + 0.5) / dlls.length) * (H - 36) }; });
-  buckets.forEach((b, i) => { bktPos[b.id] = { x: 375, y: 24 + ((i + 0.5) / buckets.length) * (H - 36), col: riskCol(b.risk) }; });
-
-  const edges = g.links.filter(l => dllPos[l.dll] && bktPos[l.bucket]).map(l => {
-    const p1 = dllPos[l.dll], p2 = bktPos[l.bucket];
-    const active = !state.graphFilter || (state.graphFilter.type === "dll" && state.graphFilter.id === l.dll) || (state.graphFilter.type === "bucket" && state.graphFilter.id === l.bucket);
-    const strokeW = Math.min(4.5, 1.2 + l.apis.length * 0.65);
-    return `<path d="M${p1.x},${p1.y.toFixed(1)} C${(p1.x+75)},${p1.y.toFixed(1)} ${(p2.x-75)},${p2.y.toFixed(1)} ${p2.x},${p2.y.toFixed(1)}"
-      fill="none" stroke="${p2.col}" stroke-width="${strokeW.toFixed(1)}" stroke-opacity="${active ? 0.72 : 0.12}"/>`;
-  }).join("");
-
-  const shortDll = name => {
-    let s = name.replace(/^api-ms-win-core-/i, "core-").replace(/^api-ms-win-/i, "win-").replace(/\.dll$/i, "");
-    return s.length > 24 ? s.slice(0, 14) + "…" + s.slice(-9) : s;
-  };
-  const dllNodes = dlls.map(d => {
-    const p = dllPos[d.name];
-    const dim = state.graphFilter && state.graphFilter.type === "dll" && state.graphFilter.id !== d.name;
-    return `<g class="g-node" data-type="dll" data-id="${esc(d.name)}" data-label="${esc(d.name)}" style="cursor:pointer;opacity:${dim?0.35:1}">
-      <title>${esc(d.name)} (${d.import_count} imports)</title>
-      <rect x="8" y="${(p.y-12).toFixed(1)}" width="177" height="24" rx="6" fill="var(--elev)" stroke="var(--bd-h)"/>
-      <text x="16" y="${(p.y+4).toFixed(1)}" fill="var(--ink)" font-family="var(--mono)" font-size="10.2">${esc(shortDll(d.name))}</text>
-      <circle cx="185" cy="${p.y.toFixed(1)}" r="3.5" fill="var(--ink2)"/>
-    </g>`;
-  }).join("");
-
-  const bktNodes = buckets.map(b => {
-    const p = bktPos[b.id];
-    const dim = state.graphFilter && state.graphFilter.type === "bucket" && state.graphFilter.id !== b.id;
-    return `<g class="g-node" data-type="bucket" data-id="${esc(b.id)}" data-label="${esc(b.label)}" style="cursor:pointer;opacity:${dim?0.35:1}">
-      <circle cx="375" cy="${p.y.toFixed(1)}" r="3.5" fill="${p.col}"/>
-      <rect x="375" y="${(p.y-12).toFixed(1)}" width="177" height="24" rx="6" fill="var(--elev)" stroke="${p.col}" stroke-opacity="0.7"/>
-      <text x="384" y="${(p.y+4).toFixed(1)}" fill="var(--ink)" font-family="var(--sans)" font-size="11" font-weight="500">${esc(b.label)}</text>
-      <text x="544" y="${(p.y+4).toFixed(1)}" text-anchor="end" fill="${p.col}" font-family="var(--mono)" font-size="10.5">${b.apis.length}</text>
-    </g>`;
-  }).join("");
-
-  box.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}">${edges}${dllNodes}${bktNodes}</svg>`;
-  box.querySelectorAll(".g-node").forEach(n => {
-    n.onclick = () => {
-      if (state.graphFilter && state.graphFilter.type === n.dataset.type && state.graphFilter.id === n.dataset.id) {
-        state.graphFilter = null;
-      } else {
-        state.graphFilter = { type: n.dataset.type, id: n.dataset.id, label: n.dataset.label };
+  if (state.railTab === "imports") {
+    const rows = [];
+    for (const d of r.pe.imports.concat(r.pe.delay_imports)) {
+      for (const fn of d.functions) {
+        const full = d.dll + "!" + fn;
+        if (!q || full.toLowerCase().includes(q)) rows.push({ dll: d.dll, fn, full });
       }
-      renderApiGraph(r);
-    };
-  });
-
-  const shownApis = g.links
-    .filter(l => !state.graphFilter || (state.graphFilter.type === "dll" ? l.dll === state.graphFilter.id : l.bucket === state.graphFilter.id))
-    .flatMap(l => l.apis.map(a => ({ full: `${l.dll}!${a}`, api: a })));
-  detail.innerHTML = shownApis.slice(0, 24).map(a => `<button type="button" class="pill info click" data-api="${esc(a.api)}">${esc(a.full)}</button>`).join("") +
-    (shownApis.length > 24 ? `<span class="pill">+${shownApis.length - 24} more</span>` : "");
-  detail.querySelectorAll("button[data-api]").forEach(btn => {
-    btn.onclick = () => {
-      state.importQuery = btn.dataset.api;
-      state.activeTab = "imports";
-      updateTabButtons();
-      renderTabPanel();
-    };
-  });
-}
-
-function updateTabButtons() {
-  el("detail-tabs").querySelectorAll("button").forEach(b => b.classList.toggle("active", b.dataset.tab === state.activeTab));
-}
-
-function formatHexDump(hexStr, baseAddr) {
-  if (!hexStr) return "(no raw bytes available)";
-  const bytes = [];
-  for (let i = 0; i + 1 < hexStr.length; i += 2) bytes.push(parseInt(hexStr.slice(i, i + 2), 16));
-  const lines = [];
-  for (let off = 0; off < bytes.length; off += 16) {
-    const chunk = bytes.slice(off, off + 16);
-    const hexPart = chunk.map(b => b.toString(16).padStart(2, "0")).join(" ").padEnd(47, " ");
-    const ascPart = chunk.map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : ".").join("");
-    lines.push(`${(baseAddr + off).toString(16).padStart(8, "0")}  ${hexPart}  |${ascPart}|`);
-  }
-  return lines.join("\n");
-}
-
-function collectImportSet(report) {
-  const out = new Set();
-  for (const d of [...report.pe.imports, ...report.pe.delay_imports]) {
-    for (const f of d.functions) out.add(`${d.dll.toLowerCase()}!${f}`);
-  }
-  return out;
-}
-
-function indexSections(sections) {
-  const counts = {};
-  const map = {};
-  const keys = [];
-  for (const s of sections) {
-    counts[s.name] = (counts[s.name] || 0) + 1;
-    const k = counts[s.name] === 1 ? s.name : `${s.name}#${counts[s.name]}`;
-    map[k] = s;
-    keys.push(k);
-  }
-  return { map, keys };
-}
-
-function formatEpWildcardHex(hexStr, maxBytes, disasm, machine) {
-  const raw = [];
-  for (let i = 0; i + 1 < hexStr.length && raw.length < maxBytes; i += 2) {
-    const b = parseInt(hexStr.slice(i, i + 2), 16);
-    if (!Number.isNaN(b)) raw.push(b);
-  }
-  const isX86 = machine === "x86_64" || machine === "x86";
-  if (isX86 && Array.isArray(disasm) && disasm.length) {
-    const out = [];
-    let cursor = 0;
-    for (const ins of disasm) {
-      if (cursor >= raw.length) break;
-      const ilen = Math.floor((ins.bytes_hex || "").length / 2);
-      if (ilen <= 0 || cursor + ilen > raw.length) break;
-      const isRel32 = ins.branch_target !== undefined && ins.branch_target !== null && ilen >= 5;
-      if (isRel32) {
-        const pre = ilen - 4;
-        for (let j = 0; j < pre; j++) out.push(raw[cursor + j].toString(16).padStart(2, "0"));
-        out.push("??", "??", "??", "??");
-      } else {
-        for (let j = 0; j < ilen; j++) out.push(raw[cursor + j].toString(16).padStart(2, "0"));
-      }
-      cursor += ilen;
     }
-    while (cursor < raw.length) out.push(raw[cursor++].toString(16).padStart(2, "0"));
-    return out.join(" ");
+    meta.innerHTML = '<span>' + rows.length + ' symbols</span><span>' + (r.pe.imports.length + r.pe.delay_imports.length) + ' DLLs</span>';
+    list.innerHTML = rows.slice(0, 400).map(item =>
+      '<div class="rail-row" data-copy="' + esc(item.full) + '" data-label="import">'
+      + '<span class="rail-main">' + esc(item.fn) + '</span>'
+      + '<span class="rail-sub">' + esc(item.dll.replace(/\.dll$/i, "")) + '</span>'
+      + '</div>'
+    ).join("") || '<div style="padding:10px;color:var(--ink3)">No matching imports</div>';
+    return;
   }
-  return raw.map(b => b.toString(16).padStart(2, "0")).join(" ");
+
+  if (state.railTab === "strings") {
+    const iocs = r.strings.indicators.filter(x => !q || x.value.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q));
+    const sample = r.strings.sample.filter(s => !q || s.toLowerCase().includes(q));
+    meta.innerHTML = '<span>' + iocs.length + ' IOCs / ' + (r.strings.ascii_count + r.strings.utf16_count) + ' strs</span><span>click=hex</span>';
+    let html = iocs.map(ind =>
+      '<div class="rail-row" data-str-off="' + ind.offset + '">'
+      + '<span class="rail-main"><span class="kind-dot kind-tls">' + esc(ind.kind) + '</span>' + esc(ind.value) + '</span>'
+      + '<span class="rail-sub">' + esc(ind.section) + '</span>'
+      + '</div>'
+    ).join("");
+    html += sample.slice(0, 120).map(s =>
+      '<div class="rail-row" data-search-ascii="' + esc(s) + '">'
+      + '<span class="rail-main">' + esc(s) + '</span>'
+      + '<span class="rail-sub">str</span>'
+      + '</div>'
+    ).join("");
+    list.innerHTML = html || '<div style="padding:10px;color:var(--ink3)">No matching strings</div>';
+  }
+}
+
+function renderViewTabs() {
+  document.querySelectorAll(".view-tab").forEach(t => {
+    t.classList.toggle("active", t.dataset.view === state.viewTab);
+  });
+  const diffTab = document.getElementById("tab-diff");
+  diffTab.textContent = state.reports.length >= 2 ? "Diff (" + state.reports.length + ")" : "Diff";
+}
+
+function mnemClass(m) {
+  if (m === "call" || m === "bl" || m === "blr") return "mn-call";
+  if (m === "ret") return "mn-ret";
+  if (m === "syscall" || m === "svc" || m === "int3" || m === "ud2" || m === "brk") return "mn-trap";
+  if (m.startsWith("j") || m === "b" || m.startsWith("b.") || m === "br" || m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") return "mn-flow";
+  return "mn-norm";
+}
+
+function noteClass(n) {
+  if (!n) return "";
+  if (n.startsWith("IAT ->")) return " iat";
+  if (n.startsWith("str:") || n.startsWith("wstr:")) return " str";
+  if (n.includes("PEB") || n.includes("syscall") || n.includes("AES-NI") || n.includes("anti-debug")) return " warn";
+  return "";
+}
+
+function renderCfgSvg(cfg) {
+  if (!cfg || !cfg.blocks || !cfg.blocks.length) {
+    return '<div style="color:var(--ink3);font-family:var(--mono);font-size:11px;padding:12px">No basic blocks available for current view.</div>';
+  }
+  const bw = 270, gapY = 26, pad = 16;
+  const nodes = [];
+  let y = pad;
+  for (const b of cfg.blocks) {
+    const h = 24 + b.preview.length * 14 + 8;
+    nodes.push({ b, x: 44, y, w: bw, h });
+    y += h + gapY;
+  }
+  const totalW = bw + 120;
+  const totalH = Math.max(200, y + 16);
+  const byId = new Map(nodes.map(n => [n.b.id, n]));
+  let edgeSvg = "";
+  for (const e of cfg.edges) {
+    const src = byId.get(e.from), dst = byId.get(e.to);
+    if (!src || !dst) continue;
+    const color = e.kind === "branch_taken" ? "#62b88f" : e.kind === "backedge" ? "#e06c75" : e.kind === "jump" ? "#4c8bf5" : "#636d80";
+    if (e.to === e.from + 1 && e.kind === "fallthrough") {
+      const x = src.x + src.w / 2;
+      edgeSvg += '<path d="M ' + x + ' ' + (src.y + src.h) + ' L ' + x + ' ' + dst.y + '" stroke="' + color + '" stroke-width="1.3" fill="none" marker-end="url(#arr)"/>';
+    } else {
+      const side = e.kind === "backedge" ? (src.x - 24 - (e.from % 3) * 8) : (src.x + src.w + 22 + (e.from % 3) * 10);
+      const sx = e.kind === "backedge" ? src.x : src.x + src.w;
+      const dx = e.kind === "backedge" ? dst.x : dst.x + dst.w;
+      const sy = src.y + src.h - 10;
+      const dy = dst.y + 12;
+      edgeSvg += '<path d="M ' + sx + ' ' + sy + ' L ' + side + ' ' + sy + ' L ' + side + ' ' + dy + ' L ' + dx + ' ' + dy + '" stroke="' + color + '" stroke-width="1.3" fill="none" marker-end="url(#arr)"/>';
+    }
+  }
+  let nodeSvg = "";
+  for (const n of nodes) {
+    nodeSvg += '<g class="cfg-node" data-cfg-rva="' + n.b.start_rva + '" style="cursor:pointer">'
+      + '<rect x="' + n.x + '" y="' + n.y + '" width="' + n.w + '" height="' + n.h + '" fill="#15181e" stroke="#313847" stroke-width="1"/>'
+      + '<rect x="' + n.x + '" y="' + n.y + '" width="' + n.w + '" height="18" fill="#1a1e26"/>'
+      + '<text x="' + (n.x + 7) + '" y="' + (n.y + 13) + '" fill="#4c8bf5" font-family="var(--mono)" font-size="10.5">BB' + n.b.id + ' ' + hex(n.b.start_rva) + ' (' + n.b.insn_count + ')</text>';
+    n.b.preview.forEach((line, i) => {
+      const clipped = line.length > 36 ? line.slice(0, 35) + "~" : line;
+      nodeSvg += '<text x="' + (n.x + 7) + '" y="' + (n.y + 32 + i * 14) + '" fill="#d8dde7" font-family="var(--mono)" font-size="10.5">' + esc(clipped) + '</text>';
+    });
+    nodeSvg += '</g>';
+  }
+  return '<svg width="' + totalW + '" height="' + totalH + '" viewBox="0 0 ' + totalW + ' ' + totalH + '">'
+    + '<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#929cae"/></marker></defs>'
+    + edgeSvg + nodeSvg + '</svg>';
+}
+
+function renderDisasmView(r) {
+  const insns = (state.disasmData && state.disasmData.disasm) || [];
+  const cfg = state.disasmData && state.disasmData.cfg;
+  const curRva = state.disasmRva != null ? state.disasmRva : r.pe.entry_point_rva;
+  const splitCls = state.disasmMode === "linear" ? " linear-only" : state.disasmMode === "cfg" ? " cfg-only" : "";
+
+  const rows = insns.map(ins => {
+    let opsHtml = esc(ins.operands);
+    if (ins.branch_target != null && LIVE_MODE) {
+      const tRva = ins.branch_target - r.pe.image_base;
+      if (tRva > 0 && tRva < 0xffffffff) {
+        opsHtml = opsHtml.replace(/0x[0-9a-f]+/i, m => '<span class="link-va" data-jump-rva="' + tRva + '">' + m + '</span>');
+      }
+    }
+    const noteHtml = ins.note ? '<span class="c-note' + noteClass(ins.note) + '">; ' + esc(ins.note) + '</span>' : "";
+    return '<tr data-row-rva="' + ins.rva + '">'
+      + '<td class="c-addr">' + esc(ins.va_hex) + '</td>'
+      + '<td class="c-bytes">' + esc(ins.bytes_hex) + '</td>'
+      + '<td class="c-mnem ' + mnemClass(ins.mnemonic) + '">' + esc(ins.mnemonic) + '</td>'
+      + '<td class="c-ops">' + opsHtml + '</td>'
+      + '<td>' + noteHtml + '</td>'
+      + '</tr>';
+  }).join("");
+
+  return '<div class="pane-bar">'
+    + '<span class="pane-label">RVA</span>'
+    + '<input class="inp" id="disasm-rva-inp" value="' + hex(curRva) + '" style="width:105px" />'
+    + '<button class="tb-btn" id="btn-disasm-go">Go</button>'
+    + '<button class="tb-btn" id="btn-disasm-ep">EntryPoint</button>'
+    + '<select class="sel" id="disasm-max-sel">'
+    + [64, 96, 160, 256].map(v => '<option value="' + v + '"' + (state.disasmMax === v ? ' selected' : '') + '>' + v + ' insns</option>').join("")
+    + '</select>'
+    + '<span class="vsep"></span>'
+    + ['split', 'linear', 'cfg'].map(m => '<button class="tb-btn' + (state.disasmMode === m ? ' active' : '') + '" data-dmode="' + m + '">' + m.toUpperCase() + '</button>').join("")
+    + '<span class="vsep"></span>'
+    + '<button class="tb-btn" id="btn-disasm-xrefs">Xrefs to RVA</button>'
+    + '<span class="pane-label" style="margin-left:auto">' + esc(state.disasmSec || r.pe.entry_section || "") + ' · ' + insns.length + ' insns</span>'
+    + '</div>'
+    + '<div class="disasm-split' + splitCls + '">'
+    + (state.disasmMode !== "cfg"
+      ? '<div class="disasm-pane"><table class="tbl"><thead><tr><th>VA</th><th>Bytes</th><th>Mnem</th><th>Operands</th><th>Annotation</th></tr></thead><tbody>'
+        + (rows || '<tr><td colspan="5" style="color:var(--ink3);padding:12px">No decoded instructions at this RVA.</td></tr>')
+        + '</tbody></table></div>'
+      : '')
+    + (state.disasmMode !== "linear" ? '<div class="cfg-pane">' + renderCfgSvg(cfg) + '</div>' : '')
+    + '</div>';
+}
+
+function renderApiGraphSvg(r) {
+  const g = r.triage.api_graph;
+  if (!g || !g.buckets.length) {
+    return '<div style="color:var(--ink3);font-family:var(--mono);font-size:11px">No tagged Win32/NT API capabilities detected.</div>';
+  }
+  const dlls = g.dlls.filter(d => d.tagged_count > 0).sort((a, b) => b.tagged_count - a.tagged_count).slice(0, 12);
+  const buckets = g.buckets.slice(0, 10);
+  const rowH = 26;
+  const h = Math.max(dlls.length, buckets.length) * rowH + 34;
+  const w = 780;
+  const dllY = new Map();
+  const bktY = new Map();
+  let svg = '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">';
+  dlls.forEach((d, i) => {
+    const y = 22 + i * rowH;
+    dllY.set(d.name, y + 9);
+    svg += '<rect x="10" y="' + y + '" width="190" height="19" fill="#1a1e26" stroke="#313847"/>'
+      + '<text x="18" y="' + (y + 13) + '" fill="#d8dde7" font-family="var(--mono)" font-size="10.5">' + esc(d.name) + ' (' + d.tagged_count + ')</text>';
+  });
+  buckets.forEach((b, i) => {
+    const y = 22 + i * rowH;
+    bktY.set(b.id, y + 9);
+    const col = b.risk === "high" ? "#e06c75" : b.risk === "medium" ? "#d19a66" : "#4c8bf5";
+    const sel = state.graphBucketFilter === b.id ? "#222a38" : "#1a1e26";
+    svg += '<g data-bkt="' + esc(b.id) + '" style="cursor:pointer">'
+      + '<rect x="470" y="' + y + '" width="290" height="19" fill="' + sel + '" stroke="' + col + '"/>'
+      + '<text x="478" y="' + (y + 13) + '" fill="' + col + '" font-family="var(--mono)" font-size="10.5">' + esc(b.label) + ' (' + b.apis.length + ')</text>'
+      + '</g>';
+  });
+  for (const lk of g.links) {
+    const y1 = dllY.get(lk.dll), y2 = bktY.get(lk.bucket);
+    if (y1 == null || y2 == null) continue;
+    const op = !state.graphBucketFilter || state.graphBucketFilter === lk.bucket ? "0.75" : "0.14";
+    svg += '<path d="M 200 ' + y1 + ' C 320 ' + y1 + ', 350 ' + y2 + ', 470 ' + y2 + '" stroke="#4c8bf5" stroke-opacity="' + op + '" stroke-width="1.3" fill="none"/>';
+  }
+  svg += '</svg>';
+  return svg;
+}
+
+function renderCapsView(r) {
+  const bktFilter = state.graphBucketFilter;
+  const capRows = r.triage.api_graph.buckets
+    .filter(b => !bktFilter || b.id === bktFilter)
+    .map(b => '<tr><td class="sev-' + esc(b.risk) + '">' + esc(b.label) + '</td><td>' + esc(b.apis.join(", ")) + '</td></tr>')
+    .join("");
+  const findingRows = r.triage.findings.map(f =>
+    '<tr><td class="sev-' + esc(f.severity) + '">' + esc(f.severity.toUpperCase()) + '</td><td>' + esc(f.id) + '</td><td>' + esc(f.detail) + '</td></tr>'
+  ).join("");
+  const cryptoRows = r.crypto_constants.map(c =>
+    '<tr data-crypto-off="' + c.offset + '" data-crypto-rva="' + (c.rva != null ? c.rva : "") + '" style="cursor:pointer">'
+    + '<td><b>' + esc(c.algorithm) + '</b></td><td>' + esc(c.constant) + '</td><td>' + hex(c.offset) + '</td><td>' + (c.rva != null ? hex(c.rva) : "-") + '</td><td>' + esc(c.section) + '</td></tr>'
+  ).join("");
+
+  return '<div class="section-pad">'
+    + '<div class="panel-box"><div class="panel-hdr"><span>DLL &rarr; Capability Flow Graph</span>'
+    + '<span class="panel-sub">' + (bktFilter ? 'Filter: ' + esc(bktFilter) + ' <button class="tb-btn" id="btn-clear-bkt">Clear</button>' : 'Click a capability node to filter') + '</span></div>'
+    + '<div class="panel-body svg-wrap">' + renderApiGraphSvg(r) + '</div></div>'
+    + '<div class="grid-2">'
+    + '<div class="panel-box"><div class="panel-hdr"><span>Triage Findings</span><span class="panel-sub">' + r.triage.findings.length + ' rules fired · score ' + r.triage.score + '/100</span></div>'
+    + '<div class="panel-body" style="padding:0"><table class="tbl"><thead><tr><th>Sev</th><th>Rule</th><th>Detail</th></tr></thead><tbody>'
+    + (findingRows || '<tr><td colspan="3" style="color:var(--ink3);padding:8px">No heuristic anomalies flagged.</td></tr>')
+    + '</tbody></table></div></div>'
+    + '<div class="panel-box"><div class="panel-hdr"><span>API Capability Buckets</span><span class="panel-sub">' + r.triage.api_graph.buckets.length + ' active</span></div>'
+    + '<div class="panel-body" style="padding:0"><table class="tbl"><thead><tr><th>Bucket</th><th>Imported Symbols</th></tr></thead><tbody>'
+    + (capRows || '<tr><td colspan="2" style="color:var(--ink3);padding:8px">None</td></tr>')
+    + '</tbody></table></div></div>'
+    + '</div>'
+    + '<div class="panel-box"><div class="panel-hdr"><span>Cryptographic Constants</span><span class="panel-sub">' + r.crypto_constants.length + ' hits · click row to inspect hex &amp; xrefs</span></div>'
+    + '<div class="panel-body" style="padding:0"><table class="tbl"><thead><tr><th>Algorithm</th><th>Constant</th><th>Offset</th><th>RVA</th><th>Section</th></tr></thead><tbody>'
+    + (cryptoRows || '<tr><td colspan="5" style="color:var(--ink3);padding:8px">No static crypto tables/IVs detected.</td></tr>')
+    + '</tbody></table></div></div>'
+    + '</div>';
+}
+
+function renderEntropyChartSvg(r) {
+  const w = 780, h = 170, padL = 34, padR = 10, padT = 12, padB = 22;
+  const cw = w - padL - padR, ch = h - padT - padB;
+  if (state.entropyMode === "hist") {
+    const bins = r.byte_histogram.bins || [];
+    const maxV = Math.max(1, ...bins);
+    let bars = "";
+    const bw = cw / 256;
+    for (let i = 0; i < bins.length; i++) {
+      const bh = (bins[i] / maxV) * ch;
+      const col = i === 0 ? "#636d80" : (i >= 32 && i <= 126) ? "#62b88f" : "#4c8bf5";
+      bars += '<rect x="' + (padL + i * bw).toFixed(1) + '" y="' + (padT + ch - bh).toFixed(1) + '" width="' + Math.max(1, bw).toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + col + '"/>';
+    }
+    return '<svg width="100%" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">'
+      + '<rect x="' + padL + '" y="' + padT + '" width="' + cw + '" height="' + ch + '" fill="#0d0f13" stroke="#252a35"/>'
+      + bars
+      + '<text x="' + padL + '" y="' + (h - 6) + '" fill="#636d80" font-family="var(--mono)" font-size="10">0x00</text>'
+      + '<text x="' + (padL + cw * 0.5 - 12) + '" y="' + (h - 6) + '" fill="#636d80" font-family="var(--mono)" font-size="10">0x80</text>'
+      + '<text x="' + (padL + cw - 24) + '" y="' + (h - 6) + '" fill="#636d80" font-family="var(--mono)" font-size="10">0xFF</text>'
+      + '</svg>';
+  }
+  const pts = r.entropy_profile || [];
+  if (!pts.length) return "";
+  const yFor = e => padT + ch - (Math.min(8, Math.max(0, e)) / 8) * ch;
+  const coords = pts.map((p, i) => {
+    const x = padL + (i / Math.max(1, pts.length - 1)) * cw;
+    return x.toFixed(1) + "," + yFor(p.entropy).toFixed(1);
+  });
+  const area = padL + "," + (padT + ch) + " " + coords.join(" ") + " " + (padL + cw) + "," + (padT + ch);
+  const y72 = yFor(7.2).toFixed(1);
+  const y68 = yFor(6.8).toFixed(1);
+  let clickBars = "";
+  const segW = cw / pts.length;
+  pts.forEach((p, i) => {
+    const x = padL + i * segW;
+    clickBars += '<rect x="' + x.toFixed(1) + '" y="' + padT + '" width="' + segW.toFixed(1) + '" height="' + ch + '" fill="transparent" style="cursor:pointer" data-ent-off="' + p.offset + '"><title>' + esc(p.section) + ' @ ' + hex(p.offset) + ' : ' + p.entropy.toFixed(2) + ' bits/byte</title></rect>';
+  });
+  return '<svg width="100%" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">'
+    + '<rect x="' + padL + '" y="' + padT + '" width="' + cw + '" height="' + ch + '" fill="#0d0f13" stroke="#252a35"/>'
+    + '<line x1="' + padL + '" y1="' + y72 + '" x2="' + (padL + cw) + '" y2="' + y72 + '" stroke="#e06c75" stroke-dasharray="3,3" stroke-opacity="0.5"/>'
+    + '<line x1="' + padL + '" y1="' + y68 + '" x2="' + (padL + cw) + '" y2="' + y68 + '" stroke="#d19a66" stroke-dasharray="3,3" stroke-opacity="0.45"/>'
+    + '<polygon points="' + area + '" fill="rgba(76,139,245,0.14)"/>'
+    + '<polyline points="' + coords.join(" ") + '" fill="none" stroke="#4c8bf5" stroke-width="1.6"/>'
+    + '<text x="4" y="' + (padT + 8) + '" fill="#636d80" font-family="var(--mono)" font-size="10">8.0</text>'
+    + '<text x="4" y="' + y72 + '" fill="#e06c75" font-family="var(--mono)" font-size="9.5">7.2</text>'
+    + '<text x="4" y="' + (padT + ch) + '" fill="#636d80" font-family="var(--mono)" font-size="10">0.0</text>'
+    + clickBars
+    + '</svg>';
+}
+
+function renderEntropyView(r) {
+  const totalSize = Math.max(1, r.file_size);
+  const segPalette = ["#23385b", "#243b35", "#3c2f44", "#3d3324", "#283546", "#3d2830"];
+  const stripSegs = [{ name: "hdr", off: 0, size: r.pe.headers_size, col: "#252a35" }]
+    .concat(r.pe.sections.filter(s => s.raw_size > 0).map((s, idx) => ({
+      name: s.name, off: s.raw_offset, size: s.raw_size, col: s.is_rwx ? "#5a252c" : segPalette[idx % segPalette.length]
+    })));
+  if (r.pe.overlay) stripSegs.push({ name: "overlay", off: r.pe.overlay.offset, size: r.pe.overlay.size, col: "#4c3621" });
+  const stripHtml = stripSegs.map(seg => {
+    const pct = Math.max(2, (seg.size / totalSize) * 100);
+    return '<div class="mem-seg" data-sec-off="' + seg.off + '" style="flex:' + pct.toFixed(2) + ';background:' + seg.col + '" title="' + esc(seg.name) + ' (' + fmtBytes(seg.size) + ')">' + esc(seg.name) + '</div>';
+  }).join("");
+
+  const bh = r.byte_histogram;
+  const secRows = r.pe.sections.map(s =>
+    '<tr data-sec-off="' + s.raw_offset + '" style="cursor:pointer">'
+    + '<td><b>' + esc(s.name) + '</b></td>'
+    + '<td>' + hex(s.virtual_address) + '</td>'
+    + '<td>' + fmtBytes(s.virtual_size) + '</td>'
+    + '<td>' + hex(s.raw_offset) + '</td>'
+    + '<td>' + fmtBytes(s.raw_size) + '</td>'
+    + '<td class="' + (s.is_rwx ? 'sev-high' : '') + '">' + esc(s.permissions) + '</td>'
+    + '<td class="' + (s.entropy >= 7.2 ? 'sev-high' : s.entropy >= 6.8 ? 'sev-medium' : '') + '">' + s.entropy.toFixed(2) + '</td>'
+    + '<td>' + s.peak_entropy.toFixed(2) + '</td>'
+    + '<td style="color:var(--ink3)">' + esc(s.blake3.slice(0, 14)) + '</td>'
+    + '</tr>'
+  ).join("");
+
+  return '<div class="section-pad">'
+    + '<div class="panel-box"><div class="panel-hdr"><span>PE Section Memory Map</span><span class="panel-sub">' + fmtBytes(r.file_size) + ' total · click segment to inspect hex</span></div>'
+    + '<div class="panel-body"><div class="mem-strip">' + stripHtml + '</div></div></div>'
+    + '<div class="panel-box"><div class="panel-hdr"><span>Sliding-Window Entropy Curve</span>'
+    + '<span style="display:flex;align-items:center;gap:6px">'
+    + '<span class="panel-sub">chi2=' + bh.chi_square.toFixed(1) + ' · null=' + bh.null_ratio.toFixed(1) + '% · ascii=' + bh.ascii_ratio.toFixed(1) + '% · high=' + bh.high_ratio.toFixed(1) + '%</span>'
+    + '<button class="tb-btn' + (state.entropyMode === 'curve' ? ' active' : '') + '" data-emode="curve">Entropy</button>'
+    + '<button class="tb-btn' + (state.entropyMode === 'hist' ? ' active' : '') + '" data-emode="hist">Byte Hist</button>'
+    + '</span></div>'
+    + '<div class="panel-body">' + renderEntropyChartSvg(r) + '</div></div>'
+    + '<div class="panel-box"><div class="panel-hdr"><span>Section Table</span><span class="panel-sub">' + r.pe.sections.length + ' sections</span></div>'
+    + '<div class="panel-body" style="padding:0"><table class="tbl"><thead><tr><th>Name</th><th>RVA</th><th>VSize</th><th>RawOff</th><th>RawSize</th><th>Perm</th><th>Entropy</th><th>Peak</th><th>BLAKE3</th></tr></thead><tbody>'
+    + secRows + '</tbody></table></div></div>'
+    + '</div>';
+}
+
+function renderInternalsView(r) {
+  const pe = r.pe;
+  const hdrRows = [
+    ["Format / Machine", pe.format + " / " + pe.machine],
+    ["Subsystem", pe.subsystem + (pe.is_dll ? " (DLL)" : "")],
+    ["ImageBase / ImageSize", pe.image_base_hex + " / " + fmtBytes(pe.size_of_image)],
+    ["Timestamp", pe.timestamp_utc + (pe.is_repro ? " [REPRO]" : "")],
+    ["CheckSum", hex(pe.checksum_stored, 8) + " (computed " + hex(pe.checksum_computed, 8) + (pe.checksum_valid ? ", valid" : pe.checksum_stored === 0 ? ", none" : ", mismatch") + ")"],
+    ["SHA-256", r.sha256],
+    ["BLAKE3", r.blake3],
+    ["Authentihash", pe.authentihash || "-"],
+    ["Imphash", pe.imphash || "-"],
+    ["PDB", pe.pdb_path ? pe.pdb_path + (pe.pdb_guid ? " (GUID " + pe.pdb_guid + ", age " + pe.pdb_age + ")" : "") : "-"],
+    ["Relocations", pe.relocations.entries + " entries (" + pe.relocations.blocks + " blocks, DIR64=" + pe.relocations.dir64 + ", HIGHLOW=" + pe.relocations.highlow + ")"],
+    ["TLS Callbacks", pe.tls_callbacks.length ? pe.tls_callbacks.map(v => "0x" + v.toString(16)).join(", ") : "None"],
+  ];
+  if (pe.authenticode) {
+    hdrRows.push(["Authenticode", fmtBytes(pe.authenticode.size) + " @ " + hex(pe.authenticode.offset) + " · " + (pe.authenticode.signer_hints.join(" | ") || "no CN hints")]);
+  }
+  if (pe.overlay) {
+    let ovTxt = pe.overlay.location + " · " + fmtBytes(pe.overlay.size) + " @ " + hex(pe.overlay.offset) + " (ent " + pe.overlay.entropy.toFixed(2) + ")";
+    if (pe.overlay.eof_size) ovTxt += " + EOF " + fmtBytes(pe.overlay.eof_size) + " @ " + hex(pe.overlay.eof_offset);
+    hdrRows.push(["Overlay", ovTxt]);
+  }
+
+  const ddRows = pe.data_directories.map(d =>
+    '<tr><td>' + d.index + '</td><td><b>' + esc(d.name) + '</b></td><td>' + hex(d.rva) + '</td><td>' + fmtBytes(d.size) + '</td><td>' + esc(d.section || "-") + '</td></tr>'
+  ).join("");
+
+  const richHtml = pe.rich_header
+    ? '<div class="panel-box"><div class="panel-hdr"><span>MSVC Rich Header</span><span class="panel-sub">XOR ' + hex(pe.rich_header.xor_key, 8) + ' · ' + (pe.rich_header.checksum_valid ? 'valid' : 'checksum mismatch') + ' · blake3 ' + esc(pe.rich_header.hash_blake3.slice(0, 14)) + '</span></div>'
+      + '<div class="panel-body" style="padding:0"><table class="tbl"><thead><tr><th>ProdID</th><th>Tool</th><th>Build</th><th>Count</th></tr></thead><tbody>'
+      + pe.rich_header.entries.map(e => '<tr><td>' + hex(e.prod_id, 4) + '</td><td>' + esc(e.tool_name) + '</td><td>' + e.build_id + '</td><td>' + e.count + '</td></tr>').join("")
+      + '</tbody></table></div></div>'
+    : "";
+
+  const eq = state.exportQuery.trim().toLowerCase();
+  const expFiltered = pe.exports.entries.filter(e => !eq || (e.name || "").toLowerCase().includes(eq) || String(e.ordinal).includes(eq));
+  const expShown = state.showAllExports ? expFiltered : expFiltered.slice(0, 60);
+  const expHtml = pe.exports.entries.length
+    ? '<div class="panel-box"><div class="panel-hdr"><span>Exports (' + pe.exports.total_exports + ', ' + pe.exports.forwarded_count + ' forwarded)</span>'
+      + '<span style="display:flex;gap:5px"><input class="inp" id="exp-search" value="' + esc(state.exportQuery) + '" placeholder="Filter exports..." style="width:160px"/>'
+      + (expFiltered.length > 60 ? '<button class="tb-btn" id="btn-exp-all">' + (state.showAllExports ? 'Show 60' : 'Show all ' + expFiltered.length) + '</button>' : '')
+      + '</span></div><div class="panel-body" style="padding:0"><table class="tbl"><thead><tr><th>Ord</th><th>RVA</th><th>Name</th><th>Forwarder</th></tr></thead><tbody>'
+      + expShown.map(e => '<tr data-fn-rva="' + e.rva + '" style="cursor:pointer"><td>' + e.ordinal + '</td><td>' + hex(e.rva) + '</td><td>' + esc(e.name || ("Ordinal_" + e.ordinal)) + '</td><td style="color:var(--ink3)">' + esc(e.forwarder || "") + '</td></tr>').join("")
+      + '</tbody></table></div></div>'
+    : "";
+
+  const clrHtml = pe.clr
+    ? '<div class="panel-box"><div class="panel-hdr"><span>.NET CLR Metadata</span><span class="panel-sub">' + esc(pe.clr.runtime_version || "") + (pe.clr.uncompressed_tables ? ' · #- UNCOMPRESSED' : '') + '</span></div>'
+      + '<div class="panel-body"><table class="kv-tbl">'
+      + '<tr><td>Assembly</td><td>' + esc(pe.clr.assembly_name || "-") + '</td></tr>'
+      + '<tr><td>TypeDefs / MethodDefs</td><td>' + pe.clr.type_def_count + ' / ' + pe.clr.method_def_count + '</td></tr>'
+      + '<tr><td>Strong Name / IL-Only</td><td>' + pe.clr.has_strong_name + ' / ' + pe.clr.il_only + '</td></tr>'
+      + '<tr><td>Streams</td><td>' + esc(pe.clr.streams.join(", ")) + '</td></tr>'
+      + '<tr><td>References</td><td>' + esc(pe.clr.assembly_refs.join(", ") || "-") + '</td></tr>'
+      + '</table></div></div>'
+    : "";
+
+  let rsrcHtml = "";
+  if (pe.resources) {
+    const vi = pe.resources.version_info;
+    const viRows = vi ? [
+      ["ProductName", vi.product_name], ["FileDescription", vi.file_description],
+      ["FileVersion", vi.file_version], ["CompanyName", vi.company_name],
+      ["OriginalFilename", vi.original_filename], ["LegalCopyright", vi.legal_copyright],
+    ].filter(([, v]) => v).map(([k, v]) => '<tr><td>' + k + '</td><td>' + esc(v) + '</td></tr>').join("") : "";
+    rsrcHtml = '<div class="panel-box"><div class="panel-hdr"><span>Resources &amp; Manifest</span><span class="panel-sub">' + pe.resources.total_entries + ' entries · UAC ' + esc(pe.resources.uac_level || "none") + '</span></div>'
+      + '<div class="panel-body"><table class="kv-tbl">'
+      + '<tr><td>Types</td><td>' + esc(pe.resources.types.map(t => t.type_name + "(" + t.count + ")").join(", ")) + '</td></tr>'
+      + viRows + '</table>'
+      + (pe.resources.manifest_xml ? '<pre class="code-box" style="margin-top:8px;max-height:180px">' + esc(pe.resources.manifest_xml) + '</pre>' : '')
+      + '</div></div>';
+  }
+
+  return '<div class="section-pad">'
+    + '<div class="grid-2">'
+    + '<div class="panel-box"><div class="panel-hdr"><span>PE Headers &amp; Identity</span><span class="panel-sub">' + esc(basename(r.target)) + '</span></div>'
+    + '<div class="panel-body"><table class="kv-tbl">' + hdrRows.map(([k, v]) => '<tr><td>' + esc(k) + '</td><td>' + esc(v) + '</td></tr>').join("") + '</table></div></div>'
+    + '<div class="panel-box"><div class="panel-hdr"><span>Active Data Directories</span><span class="panel-sub">' + pe.data_directories.length + ' / 16</span></div>'
+    + '<div class="panel-body" style="padding:0"><table class="tbl"><thead><tr><th>#</th><th>Directory</th><th>RVA</th><th>Size</th><th>Section</th></tr></thead><tbody>' + ddRows + '</tbody></table></div></div>'
+    + '</div>'
+    + richHtml + clrHtml + rsrcHtml + expHtml
+    + '</div>';
 }
 
 function buildCustomYara(r) {
   const o = state.yaraOpts;
-  const base = shortName(r.target);
-  const ident = base.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "sample";
-  const maxKb = Math.ceil(Math.max(65536, r.file_size * 1.25) / 1024);
-  const escY = s => String(s)
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r")
-    .replace(/\t/g, "\\t")
-    .replace(/[\x00-\x1f\x7f]/g, "");
-
-  let out = `import "pe"\n\nrule pe_lens_${ident} {\n    meta:\n`;
-  out += `        generator = "pe-lens v__PE_LENS_VERSION__"\n`;
-  out += `        target = "${escY(base)}"\n`;
-  out += `        sha256 = "${r.sha256}"\n`;
-  out += `        blake3 = "${r.blake3}"\n`;
-  if (r.pe.imphash) out += `        imphash = "${r.pe.imphash}"\n`;
-  out += `        arch = "${escY(r.pe.machine)}"\n`;
-  out += `        triage = "${r.triage.score}/100 (${r.triage.verdict})"\n`;
-
-  let hasEp = false;
-  let hasPdb = false;
-  let iocCount = 0;
-  const otherVars = [];
-  let strs = "";
-  if (o.ep && r.pe.entry_point_rva !== 0 && r.pe.entry_bytes_hex && r.pe.entry_bytes_hex.length >= 16) {
-    strs += `        $ep = { ${formatEpWildcardHex(r.pe.entry_bytes_hex, 24, r.pe.entry_disasm, r.pe.machine)} }\n`;
-    hasEp = true;
-  }
-  if (o.iocs) {
-    if (r.pe.pdb_path) {
-      const pdb = shortName(r.pe.pdb_path);
-      if (pdb.length >= 5) {
-        strs += `        $pdb = "${escY(pdb)}" ascii nocase\n`;
-        otherVars.push("$pdb");
-        hasPdb = true;
-      }
-    }
-    (r.strings.indicators || []).slice(0, 5).forEach((ind, idx) => {
-      if (ind.value.length >= 6 && ind.value.length <= 120) {
-        strs += `        $ioc_${idx} = "${escY(ind.value)}" ascii wide\n`;
-        otherVars.push(`$ioc_${idx}`);
-        iocCount++;
-      }
-    });
-  }
-  if (strs) out += `    strings:\n${strs}`;
-
-  const conds = ["uint16(0) == 0x5A4D"];
-  if (o.filesize) conds.push(`filesize < ${maxKb}KB`);
-  if (o.imphash && r.pe.imphash) conds.push(`pe.imphash() == "${r.pe.imphash}"`);
-  if (hasEp) conds.push("$ep at pe.entry_point");
-  if (otherVars.length === 1) conds.push(otherVars[0]);
-  else if (otherVars.length > 1) {
-    const setParts = [];
-    if (hasPdb) setParts.push("$pdb");
-    if (iocCount > 0) setParts.push("$ioc_*");
-    conds.push(`${Math.ceil(otherVars.length / 2)} of (${setParts.join(", ")})`);
-  }
-
-  out += `    condition:\n        ${conds.join(" and\n        ")}\n}\n`;
-  return out;
+  if (o.imphash && o.ep && o.pdb && o.iocs && o.filesize) return r.yara_rule;
+  const lines = r.yara_rule.split("\n");
+  return lines.filter(line => {
+    if (!o.imphash && line.includes("pe.imphash()")) return false;
+    if (!o.ep && (line.includes("$ep =") || line.includes("$ep at pe.entry_point"))) return false;
+    if (!o.pdb && line.includes("$pdb")) return false;
+    if (!o.iocs && line.includes("$ioc_")) return false;
+    if (!o.filesize && line.includes("filesize <")) return false;
+    return true;
+  }).join("\n");
 }
 
-function renderEntryCfgSvg(cfg) {
-  if (!cfg || !cfg.blocks || !cfg.blocks.length) {
-    return `<p class="muted" style="margin:6px">No control-flow blocks built for this entrypoint.</p>`;
-  }
-  const blocks = cfg.blocks;
-  const edges = cfg.edges || [];
-  const adj = new Map();
-  blocks.forEach(b => adj.set(b.id, []));
-  edges.forEach(e => { if (adj.has(e.from)) adj.get(e.from).push(e.to); });
-
-  const level = new Map([[blocks[0].id, 0]]);
-  const queue = [blocks[0].id];
-  while (queue.length) {
-    const cur = queue.shift();
-    const d = level.get(cur);
-    for (const nxt of (adj.get(cur) || [])) {
-      if (!level.has(nxt)) { level.set(nxt, d + 1); queue.push(nxt); }
-    }
-  }
-  let maxLvl = Math.max(...level.values(), 0);
-  blocks.forEach(b => { if (!level.has(b.id)) { maxLvl += 1; level.set(b.id, maxLvl); } });
-
-  const layers = [];
-  blocks.forEach(b => {
-    const lv = level.get(b.id);
-    while (layers.length <= lv) layers.push([]);
-    layers[lv].push(b);
-  });
-
-  const nodeW = 248, padX = 28, padY = 34, margin = 20;
-  const maxCols = Math.max(...layers.map(l => l.length), 1);
-  const svgW = Math.max(580, margin * 2 + maxCols * nodeW + (maxCols - 1) * padX);
-  const pos = new Map();
-  let curY = margin;
-  for (const row of layers) {
-    const rowW = row.length * nodeW + (row.length - 1) * padX;
-    const startX = (svgW - rowW) / 2;
-    let rowMaxH = 0;
-    row.forEach((b, idx) => {
-      const lines = (b.preview || []).slice(0, 4);
-      const h = 34 + Math.max(1, lines.length) * 15 + 10;
-      pos.set(b.id, { x: startX + idx * (nodeW + padX), y: curY, w: nodeW, h, b, lines });
-      if (h > rowMaxH) rowMaxH = h;
-    });
-    curY += rowMaxH + padY;
-  }
-  const svgH = Math.max(180, curY + margin);
-
-  const edgeColor = k => k === "branch_taken" ? "#34d399" : k === "jump" ? "#60a5fa" : k === "backedge" ? "#f59e0b" : "#9ba1ae";
-  const edgePaths = edges.map(e => {
-    const p1 = pos.get(e.from), p2 = pos.get(e.to);
-    if (!p1 || !p2) return "";
-    const col = edgeColor(e.kind);
-    const x1 = p1.x + p1.w / 2, y1 = p1.y + p1.h;
-    const x2 = p2.x + p2.w / 2, y2 = p2.y;
-    if (p2.y <= p1.y) {
-      const sideX = Math.max(p1.x + p1.w, p2.x + p2.w) + 24;
-      return `<path d="M${p1.x+p1.w},${(p1.y+p1.h/2).toFixed(1)} C${sideX},${(p1.y+p1.h/2).toFixed(1)} ${sideX},${(p2.y+p2.h/2).toFixed(1)} ${p2.x+p2.w},${(p2.y+p2.h/2).toFixed(1)}" fill="none" stroke="${col}" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#cfg-arr)"/>`;
-    }
-    const midY = (y1 + y2) / 2;
-    return `<path d="M${x1.toFixed(1)},${y1.toFixed(1)} C${x1.toFixed(1)},${midY.toFixed(1)} ${x2.toFixed(1)},${midY.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}" fill="none" stroke="${col}" stroke-width="1.6" marker-end="url(#cfg-arr)"/>`;
-  }).join("");
-
-  const nodes = blocks.map(b => {
-    const p = pos.get(b.id);
-    const stroke = b.id === 0 ? "var(--info)" : "var(--bd-h)";
-    const codeLines = p.lines.map((ln, idx) => {
-      const short = ln.length > 36 ? ln.slice(0, 35) + "…" : ln;
-      return `<text x="${(p.x+10).toFixed(1)}" y="${(p.y+42+idx*15).toFixed(1)}" fill="var(--ink2)" font-family="var(--mono)" font-size="10.5">${esc(short)}</text>`;
-    }).join("");
-    return `<g class="cfg-node" data-cfg-rva="${b.start_rva}">
-      <rect x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w}" height="${p.h}" rx="7" fill="var(--bg)" stroke="${stroke}" stroke-width="1.2"/>
-      <rect x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w}" height="24" rx="7" fill="var(--card-h)"/>
-      <text x="${(p.x+10).toFixed(1)}" y="${(p.y+15).toFixed(1)}" fill="var(--ink)" font-family="var(--mono)" font-size="10.5" font-weight="600">BB #${b.id} · ${hex(b.start_rva)}</text>
-      <text x="${(p.x+p.w-10).toFixed(1)}" y="${(p.y+15).toFixed(1)}" text-anchor="end" fill="var(--ink3)" font-family="var(--mono)" font-size="10">${b.insn_count} insns</text>
-      ${codeLines}
-    </g>`;
-  }).join("");
-
-  return `<svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" style="display:block;max-width:100%;height:auto">
-    <defs><marker id="cfg-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="var(--ink2)"/></marker></defs>
-    ${edgePaths}${nodes}
-  </svg>
-  <div class="mem-legend" style="margin-top:6px">
-    <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#34d399;margin-right:4px"></span>branch taken</span>
-    <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#60a5fa;margin-right:4px"></span>jump</span>
-    <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#9ba1ae;margin-right:4px"></span>fallthrough</span>
-    <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#f59e0b;margin-right:4px"></span>backedge</span>
-    <span class="muted">Click any block to inspect its bytes</span>
-  </div>`;
+function renderYaraView(r) {
+  const rule = buildCustomYara(r);
+  const chk = (k, lbl) => '<label style="display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:11px;color:var(--ink2);cursor:pointer">'
+    + '<input type="checkbox" data-yopt="' + k + '"' + (state.yaraOpts[k] ? ' checked' : '') + '/>' + lbl + '</label>';
+  return '<div class="section-pad">'
+    + '<div class="panel-box"><div class="panel-hdr"><span>Generated YARA Rule</span>'
+    + '<span style="display:flex;align-items:center;gap:8px">'
+    + chk("imphash", "imphash") + chk("ep", "$ep") + chk("pdb", "pdb") + chk("iocs", "IOCs") + chk("filesize", "filesize")
+    + '<button class="tb-btn" id="btn-yara-copy">Copy</button>'
+    + '<button class="tb-btn primary" id="btn-yara-dl">Download .yar</button>'
+    + '</span></div>'
+    + '<div class="panel-body"><pre class="code-box">' + esc(rule) + '</pre></div></div></div>';
 }
 
-function renderSearchHits(r) {
-  const box = el("bin-search-hits");
-  if (!box) return;
-  const bs = state.binSearch;
-  if (bs.error) {
-    box.innerHTML = `<div class="muted" style="padding:8px 10px;color:var(--bad)">${esc(bs.error)}</div>`;
-    return;
+function renderDiffView() {
+  if (state.reports.length < 2) {
+    return '<div class="section-pad"><div class="panel-box"><div class="panel-hdr"><span>Binary Diff</span></div>'
+      + '<div class="panel-body" style="color:var(--ink2)">Load at least 2 PE binaries (drag-and-drop or <code>pe-lens ui a.exe b.exe</code>) to compare sections, mitigations, EntryPoint disassembly, imports, and byte hunks.</div></div></div>';
   }
-  if (!bs.hits) { box.innerHTML = ""; return; }
-  if (!bs.hits.length) {
-    box.innerHTML = `<div class="muted" style="padding:8px 10px">No matches found for "${esc(bs.query)}" (${esc(bs.mode)}).</div>`;
-    return;
-  }
-  box.innerHTML = `<div class="search-hits"><table><thead><tr><th>OFFSET</th><th>RVA</th><th>SECTION</th><th>BYTES</th></tr></thead><tbody>
-    ${bs.hits.map(h => `<tr class="clickable" data-hit-off="${h.offset}" data-hit-sec="${esc(h.section)}">
-      <td class="mono">${hex(h.offset)}</td>
-      <td class="mono muted">${h.rva !== null && h.rva !== undefined ? hex(h.rva) : "—"}</td>
-      <td class="mono muted">${esc(h.section)}</td>
-      <td class="mono" style="font-size:11px;color:var(--ink2)">${esc(h.preview_hex)}</td>
-    </tr>`).join("")}
-  </tbody></table>${bs.truncated ? `<div class="muted" style="padding:6px 10px">Showing first ${bs.hits.length} matches.</div>` : ""}</div>`;
-  box.querySelectorAll("tr[data-hit-off]").forEach(tr => {
-    tr.onclick = () => jumpHexToOffset(Number(tr.dataset.hitOff), tr.dataset.hitSec, true);
-  });
-}
-
-function renderImportsResults(r) {
-  const wrap = el("imp-results");
-  if (!wrap) return;
-  const q = state.importQuery.trim().toLowerCase();
-  const allDlls = [
-    ...r.pe.imports.map(d => ({ ...d, delay: false })),
-    ...r.pe.delay_imports.map(d => ({ ...d, delay: true }))
-  ];
-  const filtered = allDlls.map(d => ({
-    ...d,
-    functions: q ? d.functions.filter(f => f.toLowerCase().includes(q) || d.dll.toLowerCase().includes(q)) : d.functions
-  })).filter(d => d.functions.length > 0);
-
-  const expEntries = r.pe.exports.entries || [];
-  const filteredExps = q
-    ? expEntries.filter(e => (e.name || "").toLowerCase().includes(q) || (e.forwarder || "").toLowerCase().includes(q) || String(e.ordinal).includes(q))
-    : expEntries;
-  const shownExps = state.showAllExports ? filteredExps : filteredExps.slice(0, 80);
-
-  wrap.innerHTML = `
-    <table><thead><tr><th>DLL</th><th>COUNT</th><th>SYMBOLS</th></tr></thead>
-    <tbody>${filtered.length ? filtered.map((d, idx) => {
-      const k = `${d.dll}:${d.delay}`;
-      const expanded = state.expandedDlls.has(k);
-      const shown = expanded ? d.functions : d.functions.slice(0, 40);
-      return `<tr>
-        <td class="mono" style="white-space:nowrap;font-weight:500">${esc(d.dll)}${d.delay ? ' <span class="pill warn">delay</span>' : ""}</td>
-        <td class="mono muted">${d.functions.length}</td>
-        <td class="mono" style="font-size:11.5px;color:var(--ink2)">
-          ${esc(shown.join(", "))}
-          ${d.functions.length > 40 ? ` <button type="button" class="copy-btn" data-exp-dll="${esc(k)}">${expanded ? "Show less" : `Show all (+${d.functions.length - 40})`}</button>` : ""}
-        </td>
-      </tr>`;
-    }).join("") : `<tr><td colspan="3" class="muted">No matching imports.</td></tr>`}
-    </tbody></table>
-    ${expEntries.length ? `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 8px">
-        <h4 class="card-title">Exports (${r.pe.exports.total_exports}${r.pe.exports.forwarded_count ? `, ${r.pe.exports.forwarded_count} forwarded` : ""})</h4>
-        ${filteredExps.length > 80 ? `<button type="button" class="btn" id="toggle-all-exp">${state.showAllExports ? "Show first 80" : `Show all ${filteredExps.length}`}</button>` : ""}
-      </div>
-      <table><thead><tr><th>ORD</th><th>RVA</th><th>NAME</th><th>FORWARDER</th></tr></thead><tbody>
-        ${shownExps.map(e => `<tr><td class="mono muted">#${e.ordinal}</td><td class="mono">${hex(e.rva)}</td><td class="mono">${esc(e.name || "(by ordinal)")}</td><td class="mono muted">${esc(e.forwarder || "—")}</td></tr>`).join("")}
-      </tbody></table>` : ""}`;
-
-  wrap.querySelectorAll("button[data-exp-dll]").forEach(btn => {
-    btn.onclick = () => {
-      const k = btn.dataset.expDll;
-      if (state.expandedDlls.has(k)) state.expandedDlls.delete(k); else state.expandedDlls.add(k);
-      renderImportsResults(r);
-    };
-  });
-  const toggleExp = el("toggle-all-exp");
-  if (toggleExp) toggleExp.onclick = () => { state.showAllExports = !state.showAllExports; renderImportsResults(r); };
-}
-
-function renderStringsResults(r) {
-  const wrap = el("str-results");
-  if (!wrap) return;
-  const q = state.stringQuery.trim().toLowerCase();
-  const iocs = r.strings.indicators.filter(i =>
-    (state.iocFilter === "all" || i.kind === state.iocFilter) &&
-    (!q || i.value.toLowerCase().includes(q) || i.kind.includes(q) || (i.section || "").toLowerCase().includes(q))
-  );
-  const sample = r.strings.sample.filter(s => !q || s.toLowerCase().includes(q));
-  wrap.innerHTML = `
-    ${iocs.length ? `<div style="margin-bottom:12px">${iocs.map(i => `
-      <div class="finding-row">
-        <span class="sev info">${esc(i.kind)}</span>
-        <div style="flex:1;min-width:0">
-          <div class="mono" style="word-break:break-all">${esc(i.value)}</div>
-          <div class="muted" style="margin-top:2px">
-            <button type="button" class="pill click" data-jump-off="${i.offset}" data-jump-lbl="${esc(i.section)}">${hex(i.offset)} · ${esc(i.section)}</button>
-          </div>
-        </div>
-      </div>`).join("")}</div>` : `<p class="muted">No URL/IP/registry/pipe/script/PDB indicators matched.</p>`}
-    ${sample.length ? `<div class="hex-box">${esc(sample.join("\n"))}</div>` : ""}`;
-  wrap.querySelectorAll("button[data-jump-off]").forEach(b => {
-    b.onclick = () => jumpHexToOffset(Number(b.dataset.jumpOff), b.dataset.jumpLbl);
-  });
-}
-
-function renderTabPanel() {
-  const r = currentReport();
-  const panel = el("tab-panel");
-  if (!r) return;
-
-  if (state.activeTab === "findings") {
-    if (!r.triage.findings.length) {
-      panel.innerHTML = `<p class="muted">No heuristic anomalies flagged on this binary.</p>`;
-      return;
-    }
-    panel.innerHTML = r.triage.findings.map(f =>
-      `<div class="finding-row"><span class="sev ${esc(f.severity)}">${esc(f.severity)}</span><div><div class="mono" style="font-size:12px;font-weight:600">${esc(f.id)}</div><div style="color:var(--ink2);font-size:13px">${esc(f.detail)}</div></div></div>`
+  const opts = (selIdx) => state.reports.map((rep, i) =>
+    '<option value="' + i + '"' + (i === selIdx ? ' selected' : '') + '>' + esc(basename(rep.target)) + ' (' + rep.triage.score + ')</option>'
+  ).join("");
+  const d = state.diffData;
+  let body = '<div style="padding:12px;color:var(--ink3)">Computing diff...</div>';
+  if (d) {
+    const mitRows = (d.mitigation_deltas || []).map(m =>
+      '<tr><td>' + esc(m.flag) + '</td><td>' + m.baseline + '</td><td class="' + (m.candidate ? 'sev-info' : 'sev-high') + '">' + m.candidate + '</td></tr>'
     ).join("");
+    const secRows = (d.section_deltas || []).map(s =>
+      '<tr><td><b>' + esc(s.name) + '</b></td><td>' + s.baseline_entropy.toFixed(2) + ' &rarr; ' + s.candidate_entropy.toFixed(2)
+      + ' (' + (s.entropy_delta >= 0 ? '+' : '') + s.entropy_delta.toFixed(2) + ')</td>'
+      + '<td>' + (s.raw_size_delta >= 0 ? '+' : '') + s.raw_size_delta + ' B</td>'
+      + '<td>' + (s.permissions_changed ? 'YES' : '-') + '</td>'
+      + '<td class="' + (s.hash_changed ? 'sev-medium' : 'sev-info') + '">' + (s.hash_changed ? 'CHANGED' : 'same') + '</td></tr>'
+    ).join("");
+    const hunkHtml = (d.section_byte_diffs || []).map(sb =>
+      '<div style="margin-bottom:8px"><div style="font-family:var(--mono);font-size:11px;margin-bottom:3px"><b>' + esc(sb.name) + '</b> · ' + sb.total_changed_bytes + ' byte(s) changed</div>'
+      + '<table class="tbl"><thead><tr><th>RVA</th><th>Len</th><th>Baseline Hex</th><th>Candidate Hex</th></tr></thead><tbody>'
+      + sb.hunks.map(h => '<tr><td>' + hex(h.rva) + '</td><td>' + h.len + 'B</td><td class="diff-del">' + esc(h.baseline_hex) + '</td><td class="diff-add">' + esc(h.candidate_hex) + '</td></tr>').join("")
+      + '</tbody></table></div>'
+    ).join("");
+    const epDiffHtml = (d.entry_disasm_diff || []).length
+      ? '<pre class="code-box" style="max-height:240px">' + d.entry_disasm_diff.map(l => {
+          const cls = l.op === "+" ? "diff-add" : l.op === "-" ? "diff-del" : "diff-eq";
+          return '<span class="' + cls + '">' + esc(l.op + " " + l.text) + '</span>';
+        }).join("\n") + '</pre>'
+      : '<div style="color:var(--ink3);font-family:var(--mono);font-size:11px">No EntryPoint disassembly lines to compare.</div>';
+
+    body = '<div class="section-pad">'
+      + '<div class="panel-box"><div class="panel-body" style="display:flex;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:11px">'
+      + '<span>Size: <b>' + (d.size_delta >= 0 ? '+' : '') + d.size_delta + ' B</b></span>'
+      + '<span>Score: <b>' + (d.score_delta >= 0 ? '+' : '') + d.score_delta + '</b> (' + esc(d.baseline_verdict) + ' &rarr; ' + esc(d.candidate_verdict) + ')</span>'
+      + '<span>Imphash: <b>' + (d.imphash_changed ? 'changed' : 'same') + '</b></span>'
+      + '<span>Authentihash: <b>' + (d.authentihash_changed ? 'changed' : 'same') + '</b></span>'
+      + '<span>Rich: <b>' + (d.rich_changed ? 'changed' : 'same') + '</b></span>'
+      + '<span>Imports: <b class="diff-add">+' + d.added_imports.length + '</b> / <b class="diff-del">-' + d.removed_imports.length + '</b></span>'
+      + '</div></div>'
+      + '<div class="grid-2">'
+      + '<div class="panel-box"><div class="panel-hdr"><span>Section Deltas</span><span class="panel-sub">+' + d.added_sections.length + ' / -' + d.removed_sections.length + '</span></div>'
+      + '<div class="panel-body" style="padding:0"><table class="tbl"><thead><tr><th>Section</th><th>Entropy</th><th>Raw Delta</th><th>Perm</th><th>Hash</th></tr></thead><tbody>' + secRows + '</tbody></table></div></div>'
+      + '<div class="panel-box"><div class="panel-hdr"><span>Mitigation &amp; Capability Deltas</span></div>'
+      + '<div class="panel-body">'
+      + (mitRows ? '<table class="tbl" style="margin-bottom:8px"><thead><tr><th>Flag</th><th>Base</th><th>Cand</th></tr></thead><tbody>' + mitRows + '</tbody></table>' : '<div style="color:var(--ink3);font-family:var(--mono);font-size:11px;margin-bottom:6px">No mitigation flag changes.</div>')
+      + '<div style="font-family:var(--mono);font-size:11px">'
+      + (d.added_sections.length ? '<div class="diff-add">+ sections: ' + esc(d.added_sections.join(", ")) + '</div>' : '')
+      + (d.removed_sections.length ? '<div class="diff-del">- sections: ' + esc(d.removed_sections.join(", ")) + '</div>' : '')
+      + (d.added_capabilities.length ? '<div class="diff-add">+ caps: ' + esc(d.added_capabilities.join(", ")) + '</div>' : '')
+      + (d.removed_capabilities.length ? '<div class="diff-del">- caps: ' + esc(d.removed_capabilities.join(", ")) + '</div>' : '')
+      + '</div></div></div></div>'
+      + '<div class="panel-box"><div class="panel-hdr"><span>EntryPoint Disassembly Diff</span></div><div class="panel-body">' + epDiffHtml + '</div></div>'
+      + (hunkHtml ? '<div class="panel-box"><div class="panel-hdr"><span>Section Byte Diff Hunks</span></div><div class="panel-body">' + hunkHtml + '</div></div>' : '')
+      + '<div class="grid-2">'
+      + '<div class="panel-box"><div class="panel-hdr"><span>Added Imports (' + d.added_imports.length + ')</span></div><div class="panel-body"><pre class="code-box" style="max-height:180px">' + esc(d.added_imports.slice(0, 120).join("\n") || "(none)") + '</pre></div></div>'
+      + '<div class="panel-box"><div class="panel-hdr"><span>Removed Imports (' + d.removed_imports.length + ')</span></div><div class="panel-body"><pre class="code-box" style="max-height:180px">' + esc(d.removed_imports.slice(0, 120).join("\n") || "(none)") + '</pre></div></div>'
+      + '</div></div>';
+  }
+  return '<div class="pane-bar">'
+    + '<span class="pane-label">Baseline</span><select class="sel" id="diff-base-sel">' + opts(state.diffBase) + '</select>'
+    + '<span class="pane-label">Candidate</span><select class="sel" id="diff-cand-sel">' + opts(state.diffCand) + '</select>'
+    + '<button class="tb-btn primary" id="btn-diff-run">Compare</button>'
+    + '</div>' + body;
+}
+
+function renderViewport() {
+  const vp = document.getElementById("viewport");
+  const r = activeReport();
+  if (!r) {
+    vp.innerHTML = '<div class="empty-state"><div class="empty-box">'
+      + '<h2>pe-lens PE32 / PE32+ Workbench</h2>'
+      + '<p>Drop any Windows <code>.exe</code>, <code>.dll</code>, or <code>.sys</code> onto this window, or click <b>Open PE...</b> to inspect disassembly, CFG, xrefs, entropy, API capabilities, YARA rules, and binary diffs.</p>'
+      + '<button class="tb-btn primary" id="btn-empty-open">Open PE Binary...</button>'
+      + '</div></div>';
     return;
   }
+  if (state.viewTab === "disasm") vp.innerHTML = renderDisasmView(r);
+  else if (state.viewTab === "caps") vp.innerHTML = renderCapsView(r);
+  else if (state.viewTab === "entropy") vp.innerHTML = renderEntropyView(r);
+  else if (state.viewTab === "internals") vp.innerHTML = renderInternalsView(r);
+  else if (state.viewTab === "yara") vp.innerHTML = renderYaraView(r);
+  else if (state.viewTab === "diff") vp.innerHTML = renderDiffView();
+}
 
-  if (state.activeTab === "sections") {
-    const activeD = state.customDisasm && state.customDisasm.sha === r.sha256 ? state.customDisasm : null;
-    const disasm = activeD ? activeD.disasm : (r.pe.entry_disasm || []);
-    const cfg = activeD ? activeD.cfg : r.pe.entry_cfg;
-    const disasmLabel = activeD
-      ? `${activeD.label} (${esc(r.pe.machine)} · ${disasm.length} instructions at ${hex(activeD.rva)}`
-      : `EntryPoint Disassembly (${esc(r.pe.machine)} · ${disasm.length} instructions at ${hex(r.pe.entry_point_rva)}`;
-    const hasCfg = Boolean(cfg && cfg.blocks && cfg.blocks.length);
-    if (!hasCfg) state.disasmMode = "table";
-    const funcs = r.pe.functions || [];
-    const hx = state.selectedHex;
-    panel.innerHTML = `
-      <table><thead><tr><th>NAME</th><th>RVA</th><th>VSIZE</th><th>RSIZE</th><th>PERM</th><th>ENTROPY</th><th>PEAK</th><th>BLAKE3</th></tr></thead>
-      <tbody>${r.pe.sections.map((s, idx) => {
-        const col = s.entropy >= 7.2 ? "var(--bad)" : s.entropy >= 6.8 ? "var(--warn)" : "var(--info)";
-        const pct = Math.min(100, (s.entropy / 8) * 100).toFixed(0);
-        return `
-        <tr class="clickable" data-sec-idx="${idx}">
-          <td class="mono" style="font-weight:600">${esc(s.name)}</td>
-          <td class="mono">${hex(s.virtual_address)}</td>
-          <td class="mono">${fmtBytes(s.virtual_size)}</td>
-          <td class="mono">${fmtBytes(s.raw_size)}</td>
-          <td class="mono"><span class="pill ${s.is_rwx?"bad":""}">${esc(s.permissions)}</span></td>
-          <td class="mono" style="white-space:nowrap;color:${col}">${s.entropy.toFixed(2)}<span class="ent-bar-track"><span class="ent-bar-fill" style="width:${pct}%;background:${col}"></span></span></td>
-          <td class="mono">${s.peak_entropy.toFixed(2)}</td>
-          <td class="mono muted">${esc(s.blake3.slice(0,16))}</td>
-        </tr>`;
-      }).join("")}
-      </tbody></table>
-
-      ${funcs.length ? `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:14px 0 6px">
-          <h4 class="card-title" style="margin:0">Functions (${r.pe.total_functions || funcs.length} via .pdata / Exports / TLS)</h4>
-          ${activeD ? `<button type="button" class="btn" id="disasm-reset-ep">Reset to EntryPoint</button>` : ""}
-        </div>
-        <div class="api-chip-list" style="max-height:110px;overflow:auto;margin-bottom:8px">
-          ${funcs.slice(0, 64).map(fn => `<button type="button" class="pill ${LIVE_MODE ? "click" : ""}" data-fn-rva="${fn.rva}" data-fn-lbl="${esc(fn.name || fn.kind)}" title="${esc(fn.kind)} ${hex(fn.rva)}${fn.size ? ` (${fn.size}B)` : ""}">
-            <span class="mono">${esc(fn.name || ("sub_" + fn.rva.toString(16)))}</span> <span class="muted">${hex(fn.rva)}</span>
-          </button>`).join("")}
-        </div>` : ""}
-
-      ${disasm.length ? `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:16px 0 8px">
-          <h4 class="card-title" style="margin:0">${disasmLabel}${hasCfg ? ` · ${cfg.blocks.length} CFG blocks` : ""})</h4>
-          ${hasCfg ? `<div class="tabs-bar">
-            <button type="button" class="btn ${state.disasmMode==="table"?"active":""}" id="disasm-mode-tbl">Table</button>
-            <button type="button" class="btn ${state.disasmMode==="cfg"?"active":""}" id="disasm-mode-cfg">CFG Graph</button>
-          </div>` : ""}
-        </div>
-        ${state.disasmMode === "cfg" && hasCfg ? `
-          <div class="cfg-wrap" id="cfg-wrap">${renderEntryCfgSvg(cfg)}</div>
-        ` : `
-          <div style="max-height:280px;overflow:auto;border:1px solid var(--bd);border-radius:9px;background:var(--elev)">
-            <table><thead><tr><th>VA</th><th>RVA</th><th>BYTES</th><th>INSTRUCTION</th><th>NOTE</th></tr></thead><tbody>
-              ${disasm.map(d => `<tr>
-                <td class="mono muted" style="white-space:nowrap">${esc(d.va_hex || hex64(d.va))}</td>
-                <td class="mono muted">${hex(d.rva)}</td>
-                <td class="mono muted" style="font-size:11px">${esc(d.bytes_hex)}</td>
-                <td class="mono" style="white-space:nowrap"><span class="disasm-mnem">${esc(d.mnemonic)}</span> ${esc(d.operands)}</td>
-                <td class="mono disasm-note">${d.note ? `; ${esc(d.note)}` : ""}</td>
-              </tr>`).join("")}
-            </tbody></table>
-          </div>`}` : ""}
-
-      ${LIVE_MODE ? `
-        <div class="search-bar">
-          <span class="mono muted" style="font-size:11.5px">Binary Search:</span>
-          <select id="bin-search-mode">
-            <option value="hex" ${state.binSearch.mode==="hex"?"selected":""}>Hex (?? wildcards)</option>
-            <option value="ascii" ${state.binSearch.mode==="ascii"?"selected":""}>ASCII</option>
-            <option value="utf16" ${state.binSearch.mode==="utf16"?"selected":""}>UTF-16LE</option>
-          </select>
-          <input class="search mono" id="bin-search-inp" style="flex:1;min-width:200px" value="${esc(state.binSearch.query)}" placeholder="e.g. 4d 5a ?? 00 or VirtualAlloc">
-          <button class="btn primary" id="bin-search-btn" type="button">Search</button>
-        </div>
-        <div id="bin-search-hits"></div>` : ""}
-
-      <div class="hex-toolbar">
-        <span class="mono muted" id="hex-label">${esc(hx.label)}</span>
-        <div class="tabs-bar">
-          ${LIVE_MODE ? `
-            <input class="search mono" id="hex-jump-inp" style="min-width:160px" placeholder="0x hex, decimal, or rva:0x…">
-            <button class="btn" id="hex-jump-btn" type="button">Jump</button>
-            <button class="btn" id="hex-prev-btn" type="button">← Prev 512B</button>
-            <button class="btn" id="hex-next-btn" type="button">Next 512B →</button>
-            <button class="btn" id="hex-hdr-btn" type="button">Headers</button>` : ""}
-          <button class="btn" id="show-ep-hex" type="button">Entrypoint</button>
-          ${r.pe.overlay ? `<button class="btn" id="hex-ov-btn" type="button">Overlay</button>` : ""}
-        </div>
-      </div>
-      <div class="hex-box" id="hex-dump">${esc(formatHexDump(hx.hex, hx.baseAddr))}</div>`;
-
-    panel.querySelectorAll("tr.clickable[data-sec-idx]").forEach(tr => {
-      tr.onclick = () => {
-        const s = r.pe.sections[Number(tr.dataset.secIdx)];
-        if (!s.raw_size) {
-          showToast(`Section ${s.name} has zero raw bytes on disk (virtual-only, e.g. .bss).`, true);
-          return;
-        }
-        jumpHexToOffset(s.raw_offset, s.name, true);
-      };
-    });
-    const resetEpBtn = el("disasm-reset-ep");
-    if (resetEpBtn) resetEpBtn.onclick = () => { state.customDisasm = null; renderTabPanel(); };
-    if (LIVE_MODE) {
-      panel.querySelectorAll("button[data-fn-rva]").forEach(btn => {
-        btn.onclick = async () => {
-          const rva = Number(btn.dataset.fnRva);
-          const lbl = btn.dataset.fnLbl || hex(rva);
-          try {
-            const resp = await fetch(`/api/disasm?sha=${encodeURIComponent(r.sha256)}&rva=0x${rva.toString(16)}&max=96`);
-            const d = await resp.json();
-            if (!resp.ok) { showToast(d.error || `HTTP ${resp.status}`); return; }
-            state.customDisasm = { sha: r.sha256, rva: d.rva, label: lbl, disasm: d.disasm || [], cfg: d.cfg || null };
-            renderTabPanel();
-          } catch (err) {
-            showToast(`Disasm failed: ${err.message}`);
-          }
-        };
-      });
+function formatHexDump(hexStr, baseOffset) {
+  const clean = (hexStr || "").trim();
+  if (!clean) return '<div style="color:var(--ink3)">No bytes available.</div>';
+  const bytes = [];
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    bytes.push(parseInt(clean.slice(i, i + 2), 16));
+  }
+  const lines = [];
+  for (let row = 0; row < bytes.length; row += 16) {
+    const slice = bytes.slice(row, row + 16);
+    const offStr = (baseOffset + row).toString(16).padStart(8, "0");
+    let hexCols = "";
+    let ascii = "";
+    for (let i = 0; i < 16; i++) {
+      if (i < slice.length) {
+        hexCols += slice[i].toString(16).padStart(2, "0") + (i === 7 ? "  " : " ");
+        ascii += (slice[i] >= 0x20 && slice[i] <= 0x7e) ? String.fromCharCode(slice[i]) : ".";
+      } else {
+        hexCols += (i === 7 ? "    " : "   ");
+      }
     }
-    const tblBtn = el("disasm-mode-tbl"), cfgBtn = el("disasm-mode-cfg");
-    if (tblBtn) tblBtn.onclick = () => { state.disasmMode = "table"; renderTabPanel(); };
-    if (cfgBtn) cfgBtn.onclick = () => { state.disasmMode = "cfg"; renderTabPanel(); };
-    panel.querySelectorAll("g[data-cfg-rva]").forEach(g => {
-      g.onclick = () => jumpHexToRva(Number(g.dataset.cfgRva), true);
-    });
-    el("show-ep-hex").onclick = () => {
-      if (LIVE_MODE && r.pe.entry_point_rva !== 0) jumpHexToRva(r.pe.entry_point_rva, true);
-      else { resetHexToEntrypoint(); if (!updateHexViewInPlace()) renderTabPanel(); }
-    };
-    const ovBtn = el("hex-ov-btn");
-    if (ovBtn && r.pe.overlay) ovBtn.onclick = () => jumpHexToOffset(r.pe.overlay.offset, "overlay", true);
-    if (LIVE_MODE) {
-      renderSearchHits(r);
-      const doSearch = async () => {
-        const mode = el("bin-search-mode").value;
-        const query = (el("bin-search-inp").value || "").trim();
-        state.binSearch.mode = mode;
-        state.binSearch.query = query;
-        if (!query) { state.binSearch.hits = null; state.binSearch.error = ""; renderSearchHits(r); return; }
-        try {
-          const resp = await fetch(`/api/search?sha=${encodeURIComponent(r.sha256)}&mode=${encodeURIComponent(mode)}&q=${encodeURIComponent(query)}`);
-          const d = await resp.json();
-          if (!resp.ok) {
-            state.binSearch.hits = null;
-            state.binSearch.error = d.error || `HTTP ${resp.status}`;
-            showToast(state.binSearch.error);
-          } else {
-            state.binSearch.error = "";
-            state.binSearch.hits = d.hits || [];
-            state.binSearch.truncated = Boolean(d.truncated);
-          }
-        } catch (err) {
-          state.binSearch.error = err.message;
-          showToast(`Search failed: ${err.message}`);
-        }
-        renderSearchHits(r);
-      };
-      el("bin-search-btn").onclick = doSearch;
-      el("bin-search-inp").onkeydown = e => { if (e.key === "Enter") doSearch(); };
+    lines.push('<div class="hex-line"><span class="hex-off">' + offStr + '</span><span class="hex-bytes">' + hexCols + '</span><span class="hex-ascii">' + esc(ascii) + '</span></div>');
+  }
+  return lines.join("");
+}
 
-      el("hex-hdr-btn").onclick = () => jumpHexToOffset(0, "headers", true);
-      el("hex-prev-btn").onclick = () => jumpHexToOffset(Math.max(0, (state.selectedHex.offset || 0) - 512), undefined, true);
-      el("hex-next-btn").onclick = () => jumpHexToOffset(Math.min(Math.max(0, r.file_size - 16), (state.selectedHex.offset || 0) + 512), undefined, true);
-      const parseJumpNum = s => s.startsWith("0x") ? parseInt(s.slice(2), 16) : /^\d+$/.test(s) ? parseInt(s, 10) : parseInt(s, 16);
-      const doJump = () => {
-        const raw = (el("hex-jump-inp").value || "").trim().toLowerCase();
-        if (!raw) return;
-        if (raw.startsWith("rva:")) {
-          const v = parseJumpNum(raw.slice(4).trim());
-          if (!Number.isNaN(v)) jumpHexToRva(v, true);
-          else showToast("Invalid RVA value");
-        } else {
-          const v = parseJumpNum(raw);
-          if (!Number.isNaN(v)) jumpHexToOffset(v, undefined, true);
-          else showToast("Invalid offset value");
-        }
-      };
-      el("hex-jump-btn").onclick = doJump;
-      el("hex-jump-inp").onkeydown = e => { if (e.key === "Enter") doJump(); };
+function renderDock() {
+  const r = activeReport();
+  const dock = document.getElementById("dock");
+  if (!r) {
+    dock.style.display = "none";
+    return;
+  }
+  dock.style.display = "";
+  dock.classList.toggle("collapsed", !state.dockOpen);
+  document.querySelectorAll(".dock-tab").forEach(t => {
+    t.classList.toggle("active", t.dataset.dock === state.dockTab);
+  });
+  const ctrl = document.getElementById("dock-controls");
+  const body = document.getElementById("dock-body");
+
+  if (state.dockTab === "hex") {
+    const info = state.hexData;
+    ctrl.innerHTML = (LIVE_MODE
+      ? '<input class="inp" id="hex-jump-inp" value="' + hex(state.hexOffset) + '" style="width:96px" title="File offset or rva:0x..."/>'
+        + '<button class="tb-btn" id="btn-hex-go">Jump</button>'
+        + '<button class="tb-btn" id="btn-hex-prev">&larr; 512B</button>'
+        + '<button class="tb-btn" id="btn-hex-next">512B &rarr;</button>'
+        + '<span class="pane-label">' + (info ? esc(info.section) + (info.rva != null ? ' · RVA ' + hex(info.rva) : '') : '') + '</span>'
+      : '<span class="pane-label">Offline EntryPoint preview (128B)</span>')
+      + '<button class="tb-btn" id="btn-dock-collapse">' + (state.dockOpen ? 'Hide' : 'Show') + '</button>';
+    if (LIVE_MODE && info) {
+      body.innerHTML = formatHexDump(info.hex, info.offset);
+    } else if (!LIVE_MODE) {
+      body.innerHTML = formatHexDump(r.pe.entry_bytes_hex, 0);
+    } else {
+      body.innerHTML = '<div style="color:var(--ink3)">Loading hex bytes...</div>';
     }
     return;
   }
 
-  if (state.activeTab === "imports") {
-    panel.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap">
-        <input class="search" id="imp-search" type="search" placeholder="Filter DLLs, imports, or exports…" value="${esc(state.importQuery)}">
-        <span class="muted">${r.pe.total_imports} standard · ${r.pe.total_delay_imports} delay-load · ${r.pe.exports.total_exports} exports</span>
-      </div>
-      <div id="imp-results"></div>`;
-    renderImportsResults(r);
-    el("imp-search").oninput = e => { state.importQuery = e.target.value; renderImportsResults(r); };
-    return;
-  }
-
-  if (state.activeTab === "artifacts") {
-    const rich = r.pe.rich_header;
-    const rel = r.pe.relocations;
-    const dirs = r.pe.data_directories || [];
-    const lc = r.pe.load_config;
-    const auth = r.pe.authenticode;
-    const clr = r.pe.clr;
-    const crypto = r.crypto_constants || [];
-    panel.innerHTML = `
-      <div class="kv-grid">
-        <div class="kv"><span class="k">Relocation Blocks / Entries</span><span class="v">${rel.blocks} / ${rel.entries} (DIR64:${rel.dir64} HL:${rel.highlow})</span></div>
-        <div class="kv"><span class="k">TLS Callbacks</span><span class="v">${r.pe.tls_callbacks.length ? r.pe.tls_callbacks.map(v => hex64(v)).join(", ") : "none"}</span></div>
-        <div class="kv"><span class="k">LoadConfig (GS / CFG Flags)</span><span class="v">${lc ? `cookie=${hex64(lc.security_cookie)} · guard=${hex(lc.guard_flags)}` : "absent"}</span></div>
-        <div class="kv"><span class="k">Overlay / Authenticode</span><span class="v">${r.pe.overlay ? `${fmtBytes(r.pe.overlay.size)} (${r.pe.overlay.location})` : "no overlay"} · ${auth ? `${fmtBytes(auth.size)} rev=0x${auth.revision.toString(16)}` : "unsigned"}</span></div>
-      </div>
-
-      ${r.pe.pdb_guid ? `<div class="mit-row"><span class="pill info">RSDS GUID: ${esc(r.pe.pdb_guid)}</span><span class="pill">PDB Age: ${r.pe.pdb_age ?? 0}</span></div>` : ""}
-
-      ${clr ? `
-        <h4 class="card-title" style="margin:12px 0 8px">.NET CLR Metadata ${clr.uncompressed_tables ? '<span class="pill warn">#- uncompressed tables</span>' : '<span class="pill purple">#~ compressed</span>'}</h4>
-        <div class="mit-row">
-          <span class="pill purple">CLR ${clr.major_runtime_version}.${clr.minor_runtime_version}</span>
-          ${clr.runtime_version ? `<span class="pill info">${esc(clr.runtime_version)}</span>` : ""}
-          ${clr.assembly_name ? `<span class="pill on">Assembly: ${esc(clr.assembly_name)}</span>` : ""}
-          <span class="pill">TypeDefs: ${clr.type_def_count}</span>
-          <span class="pill">MethodDefs: ${clr.method_def_count}</span>
-          ${clr.has_strong_name ? '<span class="pill on">StrongName</span>' : ""}
-          ${(clr.flag_names || []).map(f => `<span class="pill">${esc(f)}</span>`).join("")}
-        </div>
-        ${(clr.streams || []).length ? `<table><thead><tr><th>BSJB STREAM</th><th>REL OFFSET</th><th>SIZE</th></tr></thead><tbody>
-          ${clr.streams.map(s => `<tr><td class="mono" style="font-weight:500">${esc(s.name)}</td><td class="mono muted">${hex(s.offset)}</td><td class="mono">${fmtBytes(s.size)}</td></tr>`).join("")}
-        </tbody></table>` : ""}
-        ${(clr.assembly_refs || []).length ? `<div class="api-chip-list" style="margin-top:8px"><span class="muted" style="align-self:center">AssemblyRefs:</span>${clr.assembly_refs.map(a => `<span class="pill">${esc(a)}</span>`).join("")}</div>` : ""}` : ""}
-
-      ${crypto.length ? `
-        <h4 class="card-title" style="margin:12px 0 8px">Cryptographic Constants Detected (${crypto.length})</h4>
-        <table><thead><tr><th>ALGORITHM</th><th>CONSTANT</th><th>OFFSET</th><th>RVA</th><th>SECTION</th></tr></thead><tbody>
-          ${crypto.map(c => `<tr class="clickable" data-crypto-off="${c.offset}" data-crypto-lbl="${esc(c.algorithm)}">
-            <td class="mono" style="font-weight:600;color:var(--warn)">${esc(c.algorithm)}</td>
-            <td class="mono">${esc(c.constant)}</td>
-            <td class="mono">${hex(c.offset)}</td>
-            <td class="mono muted">${c.rva !== null && c.rva !== undefined ? hex(c.rva) : "—"}</td>
-            <td class="mono muted">${esc(c.section)}</td>
-          </tr>`).join("")}
-        </tbody></table>` : `<p class="muted" style="margin:8px 0">No standard cryptographic S-boxes or IV tables detected.</p>`}
-
-      <h4 class="card-title" style="margin:16px 0 8px">Active PE Data Directories (${dirs.length})</h4>
-      ${dirs.length ? `<table><thead><tr><th>IDX</th><th>DIRECTORY</th><th>RVA / OFFSET</th><th>SIZE</th><th>SECTION</th></tr></thead><tbody>
-        ${dirs.map(d => `<tr><td class="mono muted">#${d.index}</td><td class="mono" style="font-weight:500">${esc(d.name)}</td><td class="mono">${hex(d.rva)}</td><td class="mono">${fmtBytes(d.size)}</td><td class="mono muted">${esc(d.section || "unmapped")}</td></tr>`).join("")}
-      </tbody></table>` : `<p class="muted">No active data directories.</p>`}
-
-      <h4 class="card-title" style="margin:16px 0 8px">MSVC Rich Header ${rich ? `<span class="mono muted">xor=${hex(rich.xor_key)} · blake3=${esc(rich.hash_blake3.slice(0,16))}</span> <span class="pill ${rich.checksum_valid?"on":"warn"}">${rich.checksum_valid?"Rol32 valid":"checksum mismatch"}</span>` : '<span class="muted">(absent)</span>'}</h4>
-      ${rich && rich.entries.length ? `<table><thead><tr><th>TOOLSET</th><th>PROD ID</th><th>BUILD</th><th>OBJECTS</th></tr></thead><tbody>
-        ${rich.entries.map(e => `<tr><td class="mono">${esc(e.tool_name)}</td><td class="mono muted">${hex(e.prod_id)}</td><td class="mono">${e.build_id}</td><td class="mono">${e.count}</td></tr>`).join("")}
-      </tbody></table>` : `<p class="muted">No Rich Header entries decoded.</p>`}`;
-
-    panel.querySelectorAll("tr[data-crypto-off]").forEach(tr => {
-      tr.onclick = () => jumpHexToOffset(Number(tr.dataset.cryptoOff), tr.dataset.cryptoLbl);
-    });
-    return;
-  }
-
-  if (state.activeTab === "resources") {
-    const res = r.pe.resources;
-    if (!res) {
-      panel.innerHTML = `<p class="muted">No PE Resource directory (DIR_RESOURCE) present in this binary.</p>`;
-      return;
-    }
-    const vi = res.version_info;
-    const viRows = vi ? [
-      ["ProductName", vi.product_name],
-      ["FileDescription", vi.file_description],
-      ["CompanyName", vi.company_name],
-      ["OriginalFilename", vi.original_filename],
-      ["FileVersion", vi.file_version],
-      ["ProductVersion", vi.product_version],
-      ["LegalCopyright", vi.legal_copyright]
-    ].filter(([,v]) => v) : [];
-
-    const uacCls = res.uac_level === "requireAdministrator" ? "bad" : res.uac_level === "highestAvailable" ? "warn" : "on";
-
-    panel.innerHTML = `
-      <div class="mit-row">
-        <span class="pill info">Total Resources: ${res.total_entries}</span>
-        ${res.uac_level ? `<span class="pill ${uacCls}">UAC: ${esc(res.uac_level)}</span>` : `<span class="pill off">UAC: none</span>`}
-        ${res.types.map(t => `<span class="pill">${esc(t.type_name)} ×${t.count}</span>`).join("")}
-      </div>
-      ${viRows.length ? `
-        <h4 class="card-title" style="margin:12px 0 8px">VS_VERSION_INFO Metadata</h4>
-        <table><thead><tr><th>FIELD</th><th>VALUE</th></tr></thead><tbody>
-          ${viRows.map(([k,v]) => `<tr><td class="mono muted" style="width:180px">${esc(k)}</td><td class="mono">${esc(v)}</td></tr>`).join("")}
-        </tbody></table>` : `<p class="muted">No VS_VERSION_INFO string table found.</p>`}
-      ${res.manifest_xml ? `
-        <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 6px">
-          <h4 class="card-title">Embedded RT_MANIFEST XML</h4>
-          <button type="button" class="btn" id="copy-xml-btn">Copy XML</button>
-        </div>
-        <div class="hex-box" style="max-height:320px;overflow:auto">${esc(res.manifest_xml)}</div>` : `<p class="muted" style="margin-top:12px">No RT_MANIFEST embedded.</p>`}`;
-
-    const copyXml = el("copy-xml-btn");
-    if (copyXml && res.manifest_xml) {
-      copyXml.onclick = async () => {
-        try { await navigator.clipboard.writeText(res.manifest_xml); copyXml.textContent = "Copied"; setTimeout(() => copyXml.textContent = "Copy XML", 1200); } catch {}
-      };
+  if (state.dockTab === "search") {
+    ctrl.innerHTML = '<select class="sel" id="search-mode-sel">'
+      + ['hex', 'ascii', 'utf16'].map(m => '<option value="' + m + '"' + (state.searchMode === m ? ' selected' : '') + '>' + m + '</option>').join("")
+      + '</select>'
+      + '<input class="inp" id="search-q-inp" value="' + esc(state.searchQuery) + '" style="width:200px" placeholder="4d 5a ?? 00"/>'
+      + '<button class="tb-btn primary" id="btn-search-run">Scan</button>'
+      + '<button class="tb-btn" id="btn-dock-collapse">' + (state.dockOpen ? 'Hide' : 'Show') + '</button>';
+    const sd = state.searchData;
+    if (!sd) {
+      body.innerHTML = '<div style="color:var(--ink3)">Enter a wildcard hex pattern (e.g. <code>4d 5a ?? 00</code>), ASCII, or UTF-16LE query and click Scan.</div>';
+    } else if (!sd.hits.length) {
+      body.innerHTML = '<div style="color:var(--ink3)">0 hits for "' + esc(sd.query) + '" (' + esc(sd.mode) + ').</div>';
+    } else {
+      body.innerHTML = '<table class="tbl"><thead><tr><th>Offset</th><th>RVA</th><th>Section</th><th>Preview</th></tr></thead><tbody>'
+        + sd.hits.map(h =>
+          '<tr data-hit-off="' + h.offset + '" data-hit-rva="' + (h.rva != null ? h.rva : "") + '" style="cursor:pointer">'
+          + '<td>' + hex(h.offset) + '</td><td>' + (h.rva != null ? hex(h.rva) : '-') + '</td><td>' + esc(h.section) + '</td><td style="color:var(--ink2)">' + esc(h.preview_hex) + '</td></tr>'
+        ).join("") + '</tbody></table>';
     }
     return;
   }
 
-  if (state.activeTab === "strings") {
-    const kinds = ["all", ...new Set(r.strings.indicators.map(i => i.kind))];
-    if (!kinds.includes(state.iocFilter)) state.iocFilter = "all";
-    panel.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap">
-        <div class="tabs-bar">
-          <input class="search" id="str-search" type="search" placeholder="Filter IOCs or strings…" value="${esc(state.stringQuery)}">
-          ${kinds.map(k => `<button type="button" class="btn ${state.iocFilter===k?"active":""}" data-ioc="${esc(k)}">${esc(k)}</button>`).join("")}
-        </div>
-        <span class="muted">ASCII: ${r.strings.ascii_count} · UTF-16: ${r.strings.utf16_count} · IOCs: ${r.strings.indicators.length}</span>
-      </div>
-      <div id="str-results"></div>`;
-    renderStringsResults(r);
-    panel.querySelectorAll("button[data-ioc]").forEach(btn => {
-      btn.onclick = () => {
-        state.iocFilter = btn.dataset.ioc;
-        panel.querySelectorAll("button[data-ioc]").forEach(b => b.classList.toggle("active", b.dataset.ioc === state.iocFilter));
-        renderStringsResults(r);
-      };
-    });
-    el("str-search").oninput = e => { state.stringQuery = e.target.value; renderStringsResults(r); };
-    return;
-  }
-
-  if (state.activeTab === "yara") {
-    const ruleText = buildCustomYara(r);
-    panel.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-        <div class="chk-row" style="margin:0">
-          <label><input type="checkbox" id="y-imp" ${state.yaraOpts.imphash?"checked":""}> pe.imphash()</label>
-          <label><input type="checkbox" id="y-ep" ${state.yaraOpts.ep?"checked":""}> EntryPoint hex</label>
-          <label><input type="checkbox" id="y-ioc" ${state.yaraOpts.iocs?"checked":""}> PDB &amp; IOC strings</label>
-          <label><input type="checkbox" id="y-sz" ${state.yaraOpts.filesize?"checked":""}> Filesize bound</label>
-        </div>
-        <div class="tabs-bar">
-          <button type="button" class="btn" id="y-copy">Copy Rule</button>
-          <button type="button" class="btn primary" id="y-dl">Download .yar</button>
-        </div>
-      </div>
-      <div class="hex-box" id="yara-preview">${esc(ruleText)}</div>`;
-    const refresh = () => {
-      state.yaraOpts.imphash = el("y-imp").checked;
-      state.yaraOpts.ep = el("y-ep").checked;
-      state.yaraOpts.iocs = el("y-ioc").checked;
-      state.yaraOpts.filesize = el("y-sz").checked;
-      el("yara-preview").textContent = buildCustomYara(r);
-    };
-    ["y-imp","y-ep","y-ioc","y-sz"].forEach(id => { el(id).onchange = refresh; });
-    el("y-copy").onclick = async () => {
-      try { await navigator.clipboard.writeText(buildCustomYara(r)); el("y-copy").textContent = "Copied"; setTimeout(() => el("y-copy").textContent = "Copy Rule", 1200); } catch {}
-    };
-    el("y-dl").onclick = () => {
-      downloadBlob(new Blob([buildCustomYara(r)], { type: "text/plain;charset=utf-8" }), `${shortName(r.target)}.yar`);
-    };
-    return;
-  }
-
-  if (state.activeTab === "diff") {
-    const opts = state.reports.map((rep, i) => `<option value="${i}">${esc(shortName(rep.target))}</option>`).join("");
-    const b = state.reports[Math.min(state.diffBase, state.reports.length - 1)];
-    const c = state.reports[Math.min(state.diffCand, state.reports.length - 1)];
-    const bIdx = indexSections(b.pe.sections);
-    const cIdx = indexSections(c.pe.sections);
-    const allNames = [...new Set([...bIdx.keys, ...cIdx.keys])];
-    const rows = allNames.map(name => {
-      const bs = bIdx.map[name], cs = cIdx.map[name];
-      if (!bs && cs) return `<tr><td class="mono">${esc(name)}</td><td class="mono">NEW → ${cs.entropy.toFixed(2)}</td><td class="mono" style="color:var(--warn)">+${cs.entropy.toFixed(2)}</td><td class="mono">+${fmtBytes(cs.raw_size)}</td><td class="mono"><span class="pill warn">added</span></td></tr>`;
-      if (bs && !cs) return `<tr><td class="mono">${esc(name)}</td><td class="mono">${bs.entropy.toFixed(2)} → REMOVED</td><td class="mono muted">-${bs.entropy.toFixed(2)}</td><td class="mono">-${fmtBytes(bs.raw_size)}</td><td class="mono"><span class="pill bad">removed</span></td></tr>`;
-      const ed = cs.entropy - bs.entropy;
-      const sd = cs.raw_size - bs.raw_size;
-      return `<tr><td class="mono">${esc(name)}</td><td class="mono">${bs.entropy.toFixed(2)} → ${cs.entropy.toFixed(2)}</td>
-        <td class="mono" style="color:${ed>0.3?"var(--bad)":ed<-0.3?"var(--ok)":"var(--ink2)"}">${ed>=0?"+":""}${ed.toFixed(2)}</td>
-        <td class="mono">${sd>=0?"+":""}${sd} B</td>
-        <td class="mono">${cs.blake3===bs.blake3?"unchanged":"modified"}</td></tr>`;
-    }).join("");
-
-    const bImps = collectImportSet(b), cImps = collectImportSet(c);
-    const addedImps = [...cImps].filter(x => !bImps.has(x));
-    const removedImps = [...bImps].filter(x => !cImps.has(x));
-    const scoreD = c.triage.score - b.triage.score;
-    const sizeD = c.file_size - b.file_size;
-
-    panel.innerHTML = `
-      <div class="diff-controls">
-        <span class="muted">Baseline:</span><select id="diff-base">${opts}</select>
-        <span class="muted">Candidate:</span><select id="diff-cand">${opts}</select>
-        <span class="pill ${scoreD>0?"warn":"on"}">Score Δ ${scoreD>=0?"+":""}${scoreD}</span>
-        <span class="pill">Size Δ ${sizeD>=0?"+":""}${sizeD} B</span>
-        <span class="pill ${b.pe.imphash!==c.pe.imphash?"warn":"on"}">Imphash ${b.pe.imphash===c.pe.imphash?"same":"changed"}</span>
-      </div>
-      <table><thead><tr><th>SECTION</th><th>ENTROPY</th><th>Δ ENTROPY</th><th>Δ RAW SIZE</th><th>STATUS</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="diff-grid">
-        <div class="kv"><span class="k">Added Imports (${addedImps.length})</span><div class="mono muted" style="font-size:11px;margin-top:4px;max-height:130px;overflow:auto">${addedImps.length ? esc(addedImps.slice(0,50).join("\n")) : "none"}</div></div>
-        <div class="kv"><span class="k">Removed Imports (${removedImps.length})</span><div class="mono muted" style="font-size:11px;margin-top:4px;max-height:130px;overflow:auto">${removedImps.length ? esc(removedImps.slice(0,50).join("\n")) : "none"}</div></div>
-      </div>`;
-    el("diff-base").value = String(state.diffBase);
-    el("diff-cand").value = String(state.diffCand);
-    el("diff-base").onchange = e => { state.diffBase = Number(e.target.value); renderTabPanel(); };
-    el("diff-cand").onchange = e => { state.diffCand = Number(e.target.value); renderTabPanel(); };
+  if (state.dockTab === "xrefs") {
+    const xr = state.xrefRva != null ? state.xrefRva : r.pe.entry_point_rva;
+    ctrl.innerHTML = '<span class="pane-label">Target RVA</span>'
+      + '<input class="inp" id="xref-rva-inp" value="' + hex(xr) + '" style="width:100px"/>'
+      + '<button class="tb-btn primary" id="btn-xref-go">Find Xrefs</button>'
+      + '<button class="tb-btn" id="btn-dock-collapse">' + (state.dockOpen ? 'Hide' : 'Show') + '</button>';
+    const xd = state.xrefData;
+    if (!xd) {
+      body.innerHTML = '<div style="color:var(--ink3)">Click "Xrefs to RVA" or enter a target RVA to find code cross-references.</div>';
+    } else if (!xd.xrefs.length) {
+      body.innerHTML = '<div style="color:var(--ink3)">No code cross-references found targeting ' + hex(xd.target_rva) + '.</div>';
+    } else {
+      body.innerHTML = '<table class="tbl"><thead><tr><th>Caller RVA</th><th>Kind</th><th>Enclosing Function</th><th>Section</th></tr></thead><tbody>'
+        + xd.xrefs.map(x => {
+          const fnLbl = x.function_name || (x.function_rva != null ? "sub_" + (x.function_rva >>> 0).toString(16) : "-");
+          return '<tr data-jump-rva="' + x.from_rva + '" style="cursor:pointer">'
+            + '<td class="link-va">' + hex(x.from_rva) + '</td>'
+            + '<td class="mn-call">' + esc(x.kind) + '</td>'
+            + '<td>' + esc(fnLbl) + '</td>'
+            + '<td>' + esc(x.section) + '</td></tr>';
+        }).join("") + '</tbody></table>';
+    }
   }
 }
 
-init();
+function renderStatus() {
+  const r = activeReport();
+  const left = document.getElementById("status-left");
+  const right = document.getElementById("status-right");
+  if (!r) {
+    left.textContent = "Ready · drop a PE32/PE32+ file to analyze";
+    right.innerHTML = LIVE_MODE ? '<span class="status-ok">127.0.0.1 live</span>' : '<span>offline HTML</span>';
+    return;
+  }
+  left.textContent = r.target + " · " + fmtBytes(r.file_size) + " · " + r.pe.total_functions + " funcs · " + (r.pe.total_imports + r.pe.total_delay_imports) + " imports · " + (r.strings.ascii_count + r.strings.utf16_count) + " strings";
+  right.innerHTML = '<span>chi2 ' + r.byte_histogram.chi_square.toFixed(1) + '</span>'
+    + (LIVE_MODE ? '<span class="status-ok">127.0.0.1 live</span>' : '<span>offline report</span>');
+}
+
+function renderAll() {
+  const r = activeReport();
+  document.getElementById("body-grid").classList.toggle("empty-mode", !r);
+  document.getElementById("sidebar").style.display = r ? "" : "none";
+  document.getElementById("view-tabs").style.display = r ? "" : "none";
+  renderTopbar();
+  renderTelemetry();
+  renderRailControls();
+  renderRailList();
+  renderViewTabs();
+  renderViewport();
+  renderDock();
+  renderStatus();
+}
+
+function parseHexOrDec(s) {
+  const t = String(s || "").trim();
+  if (!t) return NaN;
+  if (/^0x/i.test(t)) return parseInt(t.slice(2), 16);
+  if (/^[0-9a-f]+$/i.test(t) && /[a-f]/i.test(t)) return parseInt(t, 16);
+  return parseInt(t, 10);
+}
+
+function downloadBlob(name, text, mime) {
+  const blob = new Blob([text], { type: mime });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+document.addEventListener("click", async (ev) => {
+  const t = ev.target;
+  const closeBtn = t.closest("[data-close]");
+  if (closeBtn) {
+    ev.stopPropagation();
+    const idx = Number(closeBtn.dataset.close);
+    state.reports.splice(idx, 1);
+    if (state.activeIdx >= state.reports.length) state.activeIdx = Math.max(0, state.reports.length - 1);
+    if (state.diffBase >= state.reports.length) state.diffBase = 0;
+    if (state.diffCand >= state.reports.length) state.diffCand = Math.min(1, state.reports.length - 1);
+    resetSampleState();
+    renderAll();
+    return;
+  }
+
+  const sampleTab = t.closest("[data-sample]");
+  if (sampleTab) {
+    state.activeIdx = Number(sampleTab.dataset.sample);
+    resetSampleState();
+    renderAll();
+    return;
+  }
+
+  const railTab = t.closest("[data-rail]");
+  if (railTab) {
+    state.railTab = railTab.dataset.rail;
+    renderRailControls();
+    renderRailList();
+    return;
+  }
+
+  const viewTab = t.closest("[data-view]");
+  if (viewTab) {
+    state.viewTab = viewTab.dataset.view;
+    renderViewTabs();
+    if (state.viewTab === "diff") loadDiff();
+    else renderViewport();
+    return;
+  }
+
+  const dockTab = t.closest("[data-dock]");
+  if (dockTab) {
+    state.dockTab = dockTab.dataset.dock;
+    state.dockOpen = true;
+    renderDock();
+    renderTopbar();
+    return;
+  }
+
+  if (t.id === "btn-open" || t.id === "btn-empty-open") {
+    document.getElementById("file-input").click();
+    return;
+  }
+  if (t.id === "btn-dock-toggle" || t.id === "btn-dock-collapse") {
+    state.dockOpen = !state.dockOpen;
+    renderDock();
+    renderTopbar();
+    return;
+  }
+  if (t.id === "btn-export-json") {
+    const r = activeReport();
+    if (r) downloadBlob(basename(r.target) + ".pe-lens.json", JSON.stringify(r, null, 2), "application/json");
+    return;
+  }
+  if (t.id === "btn-export-html") {
+    const r = activeReport();
+    if (!r) return;
+    if (LIVE_MODE) {
+      window.open("/api/export-html?sha=" + encodeURIComponent(r.sha256), "_blank");
+    } else {
+      downloadBlob(basename(r.target) + ".pe-lens.html", "<!DOCTYPE html>\n" + document.documentElement.outerHTML, "text/html");
+    }
+    return;
+  }
+  if (t.id === "btn-quit" && LIVE_MODE) {
+    try {
+      await fetch("/api/shutdown", { method: "POST", headers: { "X-PE-Lens-Token": CSRF_TOKEN } });
+      toast("Server stopped. You can close this window.");
+      window.close();
+    } catch (_) {}
+    return;
+  }
+  if (t.id === "btn-more-funcs") {
+    loadFunctionsPage(true);
+    return;
+  }
+  if (t.id === "btn-disasm-go") {
+    const v = parseHexOrDec(document.getElementById("disasm-rva-inp").value);
+    if (!Number.isNaN(v)) loadDisasm(v);
+    return;
+  }
+  if (t.id === "btn-disasm-ep") {
+    const r = activeReport();
+    if (r) loadDisasm(r.pe.entry_point_rva);
+    return;
+  }
+  if (t.id === "btn-disasm-xrefs") {
+    const v = parseHexOrDec(document.getElementById("disasm-rva-inp").value);
+    if (!Number.isNaN(v)) loadXrefs(v);
+    return;
+  }
+  const dmode = t.closest("[data-dmode]");
+  if (dmode) {
+    state.disasmMode = dmode.dataset.dmode;
+    renderViewport();
+    return;
+  }
+  const emode = t.closest("[data-emode]");
+  if (emode) {
+    state.entropyMode = emode.dataset.emode;
+    renderViewport();
+    return;
+  }
+  if (t.id === "btn-clear-bkt") {
+    state.graphBucketFilter = null;
+    renderViewport();
+    return;
+  }
+  const bktEl = t.closest("[data-bkt]");
+  if (bktEl) {
+    const id = bktEl.dataset.bkt;
+    state.graphBucketFilter = state.graphBucketFilter === id ? null : id;
+    renderViewport();
+    return;
+  }
+  if (t.id === "btn-exp-all") {
+    state.showAllExports = !state.showAllExports;
+    renderViewport();
+    return;
+  }
+  if (t.id === "btn-yara-copy") {
+    const r = activeReport();
+    if (r) copyText(buildCustomYara(r), "YARA rule");
+    return;
+  }
+  if (t.id === "btn-yara-dl") {
+    const r = activeReport();
+    if (r) downloadBlob(basename(r.target) + ".yar", buildCustomYara(r), "text/plain");
+    return;
+  }
+  if (t.id === "btn-diff-run") {
+    state.diffBase = Number(document.getElementById("diff-base-sel").value);
+    state.diffCand = Number(document.getElementById("diff-cand-sel").value);
+    loadDiff();
+    return;
+  }
+  if (t.id === "btn-hex-go") {
+    const raw = document.getElementById("hex-jump-inp").value.trim();
+    if (raw.toLowerCase().startsWith("rva:")) {
+      const rv = parseHexOrDec(raw.slice(4));
+      if (!Number.isNaN(rv)) loadHex({ rva: rv });
+    } else {
+      const ov = parseHexOrDec(raw);
+      if (!Number.isNaN(ov)) loadHex({ offset: ov });
+    }
+    return;
+  }
+  if (t.id === "btn-hex-prev") { loadHex({ offset: Math.max(0, state.hexOffset - 512) }); return; }
+  if (t.id === "btn-hex-next") { loadHex({ offset: state.hexOffset + 512 }); return; }
+  if (t.id === "btn-search-run") {
+    state.searchMode = document.getElementById("search-mode-sel").value;
+    state.searchQuery = document.getElementById("search-q-inp").value;
+    runPatternSearch();
+    return;
+  }
+  if (t.id === "btn-xref-go") {
+    const v = parseHexOrDec(document.getElementById("xref-rva-inp").value);
+    if (!Number.isNaN(v)) loadXrefs(v);
+    return;
+  }
+
+  const copyEl = t.closest("[data-copy]");
+  if (copyEl) {
+    copyText(copyEl.dataset.copy, copyEl.dataset.label || "value");
+    return;
+  }
+  const fnEl = t.closest("[data-fn-rva]");
+  if (fnEl) {
+    loadDisasm(Number(fnEl.dataset.fnRva));
+    return;
+  }
+  const jumpEl = t.closest("[data-jump-rva]");
+  if (jumpEl) {
+    loadDisasm(Number(jumpEl.dataset.jumpRva));
+    return;
+  }
+  const cfgEl = t.closest("[data-cfg-rva]");
+  if (cfgEl) {
+    const rva = Number(cfgEl.dataset.cfgRva);
+    const row = document.querySelector('[data-row-rva="' + rva + '"]');
+    if (row) {
+      document.querySelectorAll(".tbl tr.hl").forEach(el => el.classList.remove("hl"));
+      row.classList.add("hl");
+      row.scrollIntoView({ block: "center" });
+    }
+    return;
+  }
+  const secEl = t.closest("[data-sec-off]");
+  if (secEl) {
+    state.dockOpen = true;
+    state.dockTab = "hex";
+    loadHex({ offset: Number(secEl.dataset.secOff) });
+    return;
+  }
+  const entEl = t.closest("[data-ent-off]");
+  if (entEl) {
+    state.dockOpen = true;
+    state.dockTab = "hex";
+    loadHex({ offset: Number(entEl.dataset.entOff) });
+    return;
+  }
+  const strEl = t.closest("[data-str-off]");
+  if (strEl) {
+    state.dockOpen = true;
+    state.dockTab = "hex";
+    loadHex({ offset: Number(strEl.dataset.strOff) });
+    return;
+  }
+  const srchAsc = t.closest("[data-search-ascii]");
+  if (srchAsc && LIVE_MODE) {
+    state.dockOpen = true;
+    state.dockTab = "search";
+    state.searchMode = "ascii";
+    state.searchQuery = srchAsc.dataset.searchAscii.slice(0, 64);
+    renderDock();
+    runPatternSearch();
+    return;
+  }
+  const hitEl = t.closest("[data-hit-off]");
+  if (hitEl) {
+    state.dockTab = "hex";
+    loadHex({ offset: Number(hitEl.dataset.hitOff) });
+    if (hitEl.dataset.hitRva) {
+      state.xrefRva = Number(hitEl.dataset.hitRva);
+    }
+    return;
+  }
+  const cryptoEl = t.closest("[data-crypto-off]");
+  if (cryptoEl) {
+    state.dockOpen = true;
+    state.dockTab = "hex";
+    loadHex({ offset: Number(cryptoEl.dataset.cryptoOff) });
+    if (cryptoEl.dataset.cryptoRva) loadXrefs(Number(cryptoEl.dataset.cryptoRva));
+  }
+});
+
+let railDebounce = null;
+document.getElementById("rail-search").addEventListener("input", (ev) => {
+  state.railQuery = ev.target.value;
+  clearTimeout(railDebounce);
+  if (state.railTab === "funcs" && LIVE_MODE) {
+    railDebounce = setTimeout(() => loadFunctionsPage(false), 120);
+  } else {
+    renderRailList();
+  }
+});
+document.getElementById("rail-kind").addEventListener("change", (ev) => {
+  state.railKind = ev.target.value;
+  if (LIVE_MODE) loadFunctionsPage(false);
+  else renderRailList();
+});
+document.getElementById("file-input").addEventListener("change", (ev) => {
+  if (ev.target.files && ev.target.files.length) uploadFiles(ev.target.files);
+  ev.target.value = "";
+});
+document.addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (t.id === "disasm-max-sel") {
+    state.disasmMax = Number(t.value);
+    if (state.disasmRva != null) loadDisasm(state.disasmRva);
+  } else if (t.dataset && t.dataset.yopt) {
+    state.yaraOpts[t.dataset.yopt] = t.checked;
+    renderViewport();
+  }
+});
+document.addEventListener("input", (ev) => {
+  if (ev.target.id === "exp-search") {
+    state.exportQuery = ev.target.value;
+    const pos = ev.target.selectionStart;
+    renderViewport();
+    const inp = document.getElementById("exp-search");
+    if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+  }
+});
+
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  dragDepth++;
+  document.getElementById("drop-overlay").classList.add("show");
+});
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("dragleave", (e) => {
+  e.preventDefault();
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) document.getElementById("drop-overlay").classList.remove("show");
+});
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  document.getElementById("drop-overlay").classList.remove("show");
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+    uploadFiles(e.dataTransfer.files);
+  }
+});
+
+resetSampleState();
+renderAll();
 </script>
 </body>
 </html>

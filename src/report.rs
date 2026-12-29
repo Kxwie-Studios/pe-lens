@@ -37,6 +37,9 @@ pub fn format_text_extended(
     );
     let _ = writeln!(out, "sha256={}", report.sha256);
     let _ = writeln!(out, "blake3={}", report.blake3);
+    if let Some(ah) = &pe.authentihash {
+        let _ = writeln!(out, "authentihash={ah}");
+    }
     if let Some(imphash) = &pe.imphash {
         let _ = writeln!(out, "imphash={imphash}");
     }
@@ -252,13 +255,23 @@ pub fn format_diff_text(diff: &BinaryDiff) -> String {
     let _ = writeln!(out, "pe-lens diff // {} -> {}", diff.baseline, diff.candidate);
     let _ = writeln!(
         out,
-        "size_delta={:+}B  score_delta={:+} ({} -> {})  imphash_changed={}",
+        "size_delta={:+}B  score_delta={:+} ({} -> {})  imphash_changed={}  authentihash_changed={}  rich_changed={}",
         diff.size_delta,
         diff.score_delta,
         diff.baseline_verdict,
         diff.candidate_verdict,
-        diff.imphash_changed
+        diff.imphash_changed,
+        diff.authentihash_changed,
+        diff.rich_changed
     );
+    if !diff.mitigation_deltas.is_empty() {
+        let flags: Vec<String> = diff
+            .mitigation_deltas
+            .iter()
+            .map(|m| format!("{}:{}->{}", m.flag, yes_no(m.baseline), yes_no(m.candidate)))
+            .collect();
+        let _ = writeln!(out, "mitigations_changed={}", flags.join(", "));
+    }
     if !diff.added_sections.is_empty() {
         let _ = writeln!(out, "added_sections={}", diff.added_sections.join(", "));
     }

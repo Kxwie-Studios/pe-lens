@@ -699,3 +699,136 @@ fn v24_cfg_edges_arm64_signed_loads_host_allowlist_and_disasm_endpoint() {
 
     handle.join().unwrap();
 }
+
+#[test]
+fn v25_authentihash_overlay_evasion_new_opcodes_and_api_endpoints() {
+    let mut text_code = vec![0x90u8; 0x200];
+    let seq: &[u8] = &[
+        0xf3, 0xa4,
+        0xa8, 0x01,
+        0x87, 0xc3,
+        0x91,
+        0x0f, 0xba, 0xe0, 0x05,
+        0x0f, 0xbc, 0xc8,
+        0x66, 0x0f, 0x38, 0xdc, 0xc1,
+        0xf2, 0x0f, 0x38, 0xf1, 0xc1,
+        0x48, 0x8d, 0x0d, 0x60, 0x00, 0x00, 0x00,
+        0xe8, 0x10, 0x00, 0x00, 0x00,
+        0xc3,
+    ];
+    text_code[..seq.len()].copy_from_slice(seq);
+    text_code[0x40] = 0xc3;
+
+    let raw = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: text_code,
+        with_rich: true,
+        with_tls: false,
+        with_imports: true,
+        overlay: Vec::new(),
+    });
+    let rep_clean = analyze_bytes("v25_base.exe", &raw, &AnalyzeOptions::default()).unwrap();
+    let ah1 = rep_clean.pe.authentihash.clone().expect("authentihash");
+    assert_eq!(ah1.len(), 64);
+    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "rep movsb"));
+    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "test" && i.operands == "al, 0x1"));
+    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "xchg"));
+    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "bt"));
+    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "bsf"));
+    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "aesenc"));
+    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "crc32"));
+
+    let mut raw_auth = raw.clone();
+    let gap = vec![0x5au8; 600];
+    let cert_off = (raw_auth.len() + gap.len()) as u32;
+    let fake_cert = vec![0x10, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x30, 0x82, 0, 0, 0, 0, 0, 0];
+    raw_auth.extend_from_slice(&gap);
+    raw_auth.extend_from_slice(&fake_cert);
+    raw_auth.extend_from_slice(b"EOF1");
+    let dd_sec = 0x100 + 4 + 20 + 112 + 4 * 8;
+    raw_auth[dd_sec..dd_sec + 4].copy_from_slice(&cert_off.to_le_bytes());
+    raw_auth[dd_sec + 4..dd_sec + 8].copy_from_slice(&(fake_cert.len() as u32).to_le_bytes());
+    let rep_evade = analyze_bytes("evade.exe", &raw_auth, &AnalyzeOptions::default()).unwrap();
+    assert_eq!(rep_evade.pe.overlay.as_ref().unwrap().location, "pre-authenticode+eof");
+    assert_eq!(rep_evade.pe.overlay.as_ref().unwrap().eof_size, Some(4));
+    assert!(
+        rep_evade.triage.findings.iter().any(|f| f.id == "pre-authenticode-overlay"),
+        "pre-authenticode+eof must not evade pre-authenticode-overlay finding"
+    );
+
+    let mut a64_code = Vec::new();
+    for w in [
+        0xd503_237fu32,
+        0xd503_245fu32,
+        0x0b01_0040u32,
+        0xeb01_001fu32,
+        0xaa01_03e0u32,
+        0x3600_0040u32,
+        0x5800_0040u32,
+        0xd65f_03c0u32,
+    ] {
+        a64_code.extend_from_slice(&w.to_le_bytes());
+    }
+    let a64 = disassemble_arm64(&a64_code, 0x1000, 0x0001_4000_0000, 16, &BTreeMap::new());
+    assert_eq!(a64[0].mnemonic, "pacibsp");
+    assert_eq!(a64[1].mnemonic, "bti");
+    assert_eq!(a64[2].mnemonic, "add");
+    assert_eq!(a64[3].mnemonic, "cmp");
+    assert_eq!(a64[4].mnemonic, "mov");
+    assert_eq!(a64[5].mnemonic, "tbz");
+    assert_eq!(a64[6].mnemonic, "ldr");
+
+    let mut raw_cand = raw.clone();
+    raw_cand[0x400] = 0x90;
+    let rep_cand = analyze_bytes("v25_cand.exe", &raw_cand, &AnalyzeOptions::default()).unwrap();
+    let sha_base = rep_clean.sha256.clone();
+    let sha_cand = rep_cand.sha256.clone();
+    let store = Arc::new(Mutex::new(SessionState::default()));
+    {
+        let mut g = store.lock().unwrap();
+        g.insert(rep_clean, Some(raw));
+        g.insert(rep_cand, Some(raw_cand));
+    }
+    let index = render_html_session(&[], true, "tok25");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let store_srv = Arc::clone(&store);
+    let handle = thread::spawn(move || {
+        for _ in 0..3 {
+            let (stream, _) = listener.accept().unwrap();
+            handle_connection_with_csrf(stream, &index, Arc::clone(&store_srv), "tok25").unwrap();
+        }
+    });
+
+    {
+        let mut c = TcpStream::connect(addr).unwrap();
+        let req = format!("GET /api/functions?sha={sha_base}&q=Entry HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        c.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        c.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "resp={resp}");
+        assert!(resp.contains("\"EntryPoint\""));
+    }
+    {
+        let mut c = TcpStream::connect(addr).unwrap();
+        let req = format!("GET /api/xrefs?sha={sha_base}&rva=0x1034 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        c.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        c.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "resp={resp}");
+        assert!(resp.contains("\"kind\":\"call\""));
+    }
+    {
+        let mut c = TcpStream::connect(addr).unwrap();
+        let req = format!("GET /api/diff?base={sha_base}&cand={sha_cand} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        c.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        c.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "resp={resp}");
+        assert!(resp.contains("\"section_byte_diffs\""));
+        assert!(resp.contains("\"entry_disasm_diff\""));
+    }
+
+    handle.join().unwrap();
+}

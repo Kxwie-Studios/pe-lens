@@ -1,5 +1,27 @@
 # Changelog
 
+## v2.5.0
+
+### Added
+- **Authentihash (SHA-256)**: computes the Microsoft Authenticode PE digest excluding CheckSum, Security DataDirectory, and certificate table bytes, displayed in CLI, JSON, and GUI telemetry.
+- **Full Function Pagination, Xrefs & Server Diff Endpoints**: added `GET /api/functions` (untruncated `.pdata`/Export/TLS index with query/kind filters and pagination), `GET /api/xrefs` (x86/x64/ARM64 code cross-references mapped to enclosing functions), and `GET /api/diff` (mitigation deltas, Rich-header/Authentihash changes, EntryPoint disassembly diff, and section byte diff hunks).
+- **Cached SymbolContext & Function-Bounded Disassembly**: caches per-binary IAT slots, complete function table, crypto constants, and data-section string literals in `SessionState` so `/api/disasm` resolves inline strings/functions and clamps disassembly to `.pdata` function boundaries.
+- **Expanded x86/x64 & ARM64 Instruction Decoders**: added x86/x64 `rep`/`repne` string ops, `test al/eax/rax`, `xchg`, SSE/SSE2 loads/stores/compares (`movups`/`movaps`/`movdqa`/`movdqu`/`movd`/`movq`/`ucomis*`/`pand`/`por`), `bt/bts/btr/btc`, `bsf/bsr/tzcnt/lzcnt`, `cmpxchg`/`xadd`/`movnti`, `crc32`, and AES-NI (`aesenc`/`aesdec`/`aesimc`/`aeskeygenassist`), plus ARM64 `pacibsp`/`autibsp`/`bti`, `tbz`/`tbnz`, PC-relative `ldr` literal, pre/post-indexed `ldr`/`str`, and shifted-register ALU/logical ops.
+- **Native Desktop Workbench UI**: rebuilt `src/ui_template.html` into a flat `100vh` 3-pane inspector with searchable Functions/Sections/Imports/Strings rail, clickable Disasm & CFG split pane, Capabilities flow graph, Entropy & Layout view, PE Internals, YARA builder, Server Diff view, and collapsible Hex/Search/Xrefs bottom dock.
+- **Additional Signatures & Rich IDs**: detects `Kiwi Pack` (`.kiwip1`/`KIWIPK01`), `Clang / LLVM`, `Nim`, `Zig`, `AutoIt`, and `ConfuserEx`, and expands MSVC Rich Header IDs through VS2022/14.40.
+
+### Fixed
+- Eliminated `pe-lens.exe` self-false-positives (`PyInstaller`, `NSIS`) by XOR-encoding internal signature needles and requiring structural/overlay/resource context.
+- Closed the `pre-authenticode+eof` overlay evasion bypass so appending trailing EOF bytes no longer suppresses the `pre-authenticode-overlay` (+14) finding, while preserving both pre-Authenticode gap and EOF offsets in `OverlayInfo`.
+- Added `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and Content-Security-Policy headers to local GUI responses.
+
+## v2.4.0
+
+### Added
+- On-demand function disassembly (`GET /api/disasm`) and `.pdata` / Export / TLS function list extraction.
+- Loopback `Host` header allowlist rejecting DNS-rebinding requests (`403 Forbidden`).
+- Corrected CFG `branch_taken`/`backedge` classification and ARM64 signed-load decoding (`ldrsw`).
+
 ## v2.3.0
 
 ### Added

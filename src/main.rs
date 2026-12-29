@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::process;
 
-use pe_lens::diff::diff_reports;
+use pe_lens::diff::diff_reports_with_bytes;
 use pe_lens::html_ui::render_html;
 use pe_lens::report::{format_diff_text, format_text_extended};
 use pe_lens::server::{serve_ui_multi, serve_ui_with_bytes};
@@ -344,21 +344,21 @@ fn run_diff_command(args: &[String]) {
         process::exit(2);
     }
     let opts = AnalyzeOptions::default();
-    let base = match analyze_file(paths[0], &opts) {
+    let (base, base_raw) = match analyze_file_with_bytes(paths[0], &opts) {
         Ok(r) => r,
         Err(err) => {
             eprintln!("error reading baseline: {err}");
             process::exit(1);
         }
     };
-    let cand = match analyze_file(paths[1], &opts) {
+    let (cand, cand_raw) = match analyze_file_with_bytes(paths[1], &opts) {
         Ok(r) => r,
         Err(err) => {
             eprintln!("error reading candidate: {err}");
             process::exit(1);
         }
     };
-    let diff = diff_reports(&base, &cand);
+    let diff = diff_reports_with_bytes(&base, &base_raw, &cand, &cand_raw);
     if json {
         println!("{}", serde_json::to_string_pretty(&diff).unwrap_or_default());
     } else {

@@ -69,6 +69,7 @@ const SHIFT_OPS: [&str; 8] = ["rol", "ror", "rcl", "rcr", "shl", "shr", "sal", "
 struct Prefixes {
     op_size: bool,
     addr_size: bool,
+    lock: bool,
     seg: Option<&'static str>,
     rep_f2: bool,
     rep_f3: bool,
@@ -97,7 +98,8 @@ pub fn disassemble_entry(
     is_64: bool,
     max_insns: usize,
 ) -> Vec<DisasmInsn> {
-    disassemble_entry_with_iat(bytes, entry_rva, image_base, is_64, max_insns, &BTreeMap::new())
+    let empty = BTreeMap::new();
+    disassemble_entry_with_symbols(bytes, entry_rva, image_base, is_64, max_insns, &empty, &empty)
 }
 
 pub fn disassemble_entry_with_iat(
@@ -108,6 +110,19 @@ pub fn disassemble_entry_with_iat(
     max_insns: usize,
     iat_map: &BTreeMap<u64, String>,
 ) -> Vec<DisasmInsn> {
+    let empty = BTreeMap::new();
+    disassemble_entry_with_symbols(bytes, entry_rva, image_base, is_64, max_insns, iat_map, &empty)
+}
+
+pub fn disassemble_entry_with_symbols(
+    bytes: &[u8],
+    entry_rva: u32,
+    image_base: u64,
+    is_64: bool,
+    max_insns: usize,
+    iat_map: &BTreeMap<u64, String>,
+    sym_map: &BTreeMap<u64, String>,
+) -> Vec<DisasmInsn> {
     let mut out = Vec::new();
     let mut pos = 0usize;
 
@@ -117,7 +132,7 @@ pub fn disassemble_entry_with_iat(
         let va = image_base.wrapping_add(u64::from(rva));
 
         if let Some((len, mnemonic, operands, note, branch_target)) =
-            decode_one(&bytes[start..], va, is_64, iat_map)
+            decode_one(&bytes[start..], va, is_64, iat_map, sym_map)
         {
             let actual_len = len.max(1).min(bytes.len() - start);
             out.push(DisasmInsn {
@@ -153,6 +168,7 @@ const A64_CC: [&str; 16] = [
     "eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
     "hi", "ls", "ge", "lt", "gt", "le", "al", "nv",
 ];
+const A64_SHIFT: [&str; 4] = ["lsl", "lsr", "asr", "ror"];
 
 fn a64_reg(r: u32, sf: bool, sp_for_31: bool) -> String {
     if r == 31 {
@@ -182,6 +198,18 @@ pub fn disassemble_arm64(
     max_insns: usize,
     iat_map: &BTreeMap<u64, String>,
 ) -> Vec<DisasmInsn> {
+    let empty = BTreeMap::new();
+    disassemble_arm64_with_symbols(bytes, entry_rva, image_base, max_insns, iat_map, &empty)
+}
+
+pub fn disassemble_arm64_with_symbols(
+    bytes: &[u8],
+    entry_rva: u32,
+    image_base: u64,
+    max_insns: usize,
+    iat_map: &BTreeMap<u64, String>,
+    sym_map: &BTreeMap<u64, String>,
+) -> Vec<DisasmInsn> {
     let mut out = Vec::new();
     let mut adrp_pages: [Option<u64>; 32] = [None; 32];
     let mut pos = 0usize;
@@ -191,7 +219,7 @@ pub fn disassemble_arm64(
         let rva = entry_rva.saturating_add(pos as u32);
         let va = image_base.wrapping_add(u64::from(rva));
         let (mnemonic, operands, note, branch_target) =
-            decode_arm64_word(word, va, &mut adrp_pages, iat_map);
+            decode_arm64_word(word, va, &mut adrp_pages, iat_map, sym_map);
         out.push(DisasmInsn {
             va,
             va_hex: format!("0x{va:x}"),
@@ -207,17 +235,45 @@ pub fn disassemble_arm64(
     out
 }
 
+fn resolve_target_note(
+    target: u64,
+    fallback_prefix: Option<&str>,
+    iat_map: &BTreeMap<u64, String>,
+    sym_map: &BTreeMap<u64, String>,
+) -> Option<String> {
+    if let Some(sym) = iat_map.get(&target) {
+        return Some(format!("IAT -> {sym}"));
+    }
+    if let Some(sym) = sym_map.get(&target) {
+        return Some(sym.clone());
+    }
+    fallback_prefix.map(|p| format!("{p} 0x{target:x}"))
+}
+
 fn decode_arm64_word(
     w: u32,
     va: u64,
     adrp_pages: &mut [Option<u64>; 32],
     iat_map: &BTreeMap<u64, String>,
+    sym_map: &BTreeMap<u64, String>,
 ) -> (String, String, Option<String>, Option<u64>) {
-    if w == 0xd503_201f {
-        return ("nop".into(), String::new(), None, None);
+    match w {
+        0xd503_201f => return ("nop".into(), String::new(), None, None),
+        0xd65f_03c0 => return ("ret".into(), String::new(), None, None),
+        0xd503_233f => return ("paciasp".into(), String::new(), Some("PAC sign LR".into()), None),
+        0xd503_237f => return ("pacibsp".into(), String::new(), Some("PAC sign LR".into()), None),
+        0xd503_23bf => return ("autiasp".into(), String::new(), Some("PAC auth LR".into()), None),
+        0xd503_23ff => return ("autibsp".into(), String::new(), Some("PAC auth LR".into()), None),
+        _ => {}
     }
-    if w == 0xd65f_03c0 {
-        return ("ret".into(), String::new(), None, None);
+    if (w & 0xffff_ff3f) == 0xd503_241f {
+        let kind = match (w >> 6) & 3 {
+            1 => "c",
+            2 => "j",
+            3 => "jc",
+            _ => "",
+        };
+        return ("bti".into(), kind.into(), Some("branch target landing pad".into()), None);
     }
     if (w & 0xffe0_001f) == 0xd420_0000 {
         let imm = (w >> 5) & 0xffff;
@@ -250,10 +306,11 @@ fn decode_arm64_word(
         } else {
             *adrp_pages = [None; 32];
         }
+        let note = resolve_target_note(target, None, iat_map, sym_map);
         return (
             if is_bl { "bl" } else { "b" }.into(),
             format!("0x{target:x}"),
-            None,
+            note,
             Some(target),
         );
     }
@@ -283,6 +340,22 @@ fn decode_arm64_word(
             Some(target),
         );
     }
+    if (w & 0x7e00_0000) == 0x3600_0000 {
+        let b5 = (w >> 31) & 1;
+        let nz = ((w >> 24) & 1) != 0;
+        let b40 = (w >> 19) & 0x1f;
+        let bit = (b5 << 5) | b40;
+        let rt = w & 31;
+        let off = sign_extend((w >> 5) & 0x3fff, 14) * 4;
+        let target = va.wrapping_add(off as u64);
+        *adrp_pages = [None; 32];
+        return (
+            if nz { "tbnz" } else { "tbz" }.into(),
+            format!("{}, #{bit}, 0x{target:x}", a64_reg(rt, b5 != 0, false)),
+            None,
+            Some(target),
+        );
+    }
     if (w & 0x1f00_0000) == 0x1000_0000 {
         let is_adrp = (w >> 31) != 0;
         let rd = (w & 31) as usize;
@@ -297,10 +370,37 @@ fn decode_arm64_word(
         if rd < 31 {
             adrp_pages[rd] = Some(target);
         }
+        let note = if is_adrp {
+            None
+        } else {
+            resolve_target_note(target, None, iat_map, sym_map)
+        };
         return (
             if is_adrp { "adrp" } else { "adr" }.into(),
             format!("{}, 0x{target:x}", a64_reg(rd as u32, true, false)),
+            note,
             None,
+        );
+    }
+    if (w & 0x3b00_0000) == 0x1800_0000 {
+        let opc = (w >> 30) & 3;
+        let rt = w & 31;
+        let off = sign_extend((w >> 5) & 0x7ffff, 19) * 4;
+        let target = va.wrapping_add(off as u64);
+        let (mnem, sf) = match opc {
+            0 => ("ldr", false),
+            1 => ("ldr", true),
+            2 => ("ldrsw", true),
+            _ => ("prfm", true),
+        };
+        if mnem != "prfm" && (rt as usize) < 31 {
+            adrp_pages[rt as usize] = None;
+        }
+        let note = resolve_target_note(target, Some("lit ->"), iat_map, sym_map);
+        return (
+            mnem.into(),
+            format!("{}, 0x{target:x}", a64_reg(rt, sf, false)),
+            note,
             None,
         );
     }
@@ -312,6 +412,14 @@ fn decode_arm64_word(
         let imm12 = ((w >> 10) & 0xfff) << if sh { 12 } else { 0 };
         let rn = (w >> 5) & 31;
         let rd = w & 31;
+        if sflag && rd == 31 {
+            return (
+                if sub { "cmp" } else { "cmn" }.into(),
+                format!("{}, #0x{imm12:x}", a64_reg(rn, sf, true)),
+                None,
+                None,
+            );
+        }
         let mnem = match (sub, sflag) {
             (false, false) => "add",
             (false, true) => "adds",
@@ -319,13 +427,9 @@ fn decode_arm64_word(
             (true, true) => "subs",
         };
         let note = if !sub && !sflag && sf {
-            adrp_pages[rn as usize].map(|pg| {
+            adrp_pages[rn as usize].and_then(|pg| {
                 let target = pg.wrapping_add(u64::from(imm12));
-                if let Some(sym) = iat_map.get(&target) {
-                    format!("IAT -> {sym}")
-                } else {
-                    format!("addr -> 0x{target:x}")
-                }
+                resolve_target_note(target, Some("addr ->"), iat_map, sym_map)
             })
         } else {
             None
@@ -341,6 +445,117 @@ fn decode_arm64_word(
                 a64_reg(rn, sf, true)
             ),
             note,
+            None,
+        );
+    }
+    if (w & 0x1f20_0000) == 0x0b00_0000 {
+        let sf = (w >> 31) != 0;
+        let sub = ((w >> 30) & 1) != 0;
+        let sflag = ((w >> 29) & 1) != 0;
+        let shift_t = ((w >> 22) & 3) as usize;
+        if shift_t < 3 {
+            let rm = (w >> 16) & 31;
+            let imm6 = (w >> 10) & 0x3f;
+            let rn = (w >> 5) & 31;
+            let rd = w & 31;
+            if (rd as usize) < 31 {
+                adrp_pages[rd as usize] = None;
+            }
+            let sh_str = if imm6 > 0 {
+                format!(", {} #{imm6}", A64_SHIFT[shift_t])
+            } else {
+                String::new()
+            };
+            if sflag && rd == 31 {
+                return (
+                    if sub { "cmp" } else { "cmn" }.into(),
+                    format!("{}, {}{sh_str}", a64_reg(rn, sf, false), a64_reg(rm, sf, false)),
+                    None,
+                    None,
+                );
+            }
+            let mnem = match (sub, sflag) {
+                (false, false) => "add",
+                (false, true) => "adds",
+                (true, false) => "sub",
+                (true, true) => "subs",
+            };
+            return (
+                mnem.into(),
+                format!(
+                    "{}, {}, {}{sh_str}",
+                    a64_reg(rd, sf, false),
+                    a64_reg(rn, sf, false),
+                    a64_reg(rm, sf, false)
+                ),
+                None,
+                None,
+            );
+        }
+    }
+    if (w & 0x1f00_0000) == 0x0a00_0000 {
+        let sf = (w >> 31) != 0;
+        let opc = (w >> 29) & 3;
+        let shift_t = ((w >> 22) & 3) as usize;
+        let n_inv = ((w >> 21) & 1) != 0;
+        let rm = (w >> 16) & 31;
+        let imm6 = (w >> 10) & 0x3f;
+        let rn = (w >> 5) & 31;
+        let rd = w & 31;
+        if opc == 1 && !n_inv && rn == 31 && shift_t == 0 && imm6 == 0 {
+            if (rd as usize) < 31 {
+                adrp_pages[rd as usize] = adrp_pages[rm as usize];
+            }
+            return (
+                "mov".into(),
+                format!("{}, {}", a64_reg(rd, sf, false), a64_reg(rm, sf, false)),
+                None,
+                None,
+            );
+        }
+        if (rd as usize) < 31 {
+            adrp_pages[rd as usize] = None;
+        }
+        let sh_str = if imm6 > 0 {
+            format!(", {} #{imm6}", A64_SHIFT[shift_t])
+        } else {
+            String::new()
+        };
+        if opc == 1 && n_inv && rn == 31 {
+            return (
+                "mvn".into(),
+                format!("{}, {}{sh_str}", a64_reg(rd, sf, false), a64_reg(rm, sf, false)),
+                None,
+                None,
+            );
+        }
+        if opc == 3 && !n_inv && rd == 31 {
+            return (
+                "tst".into(),
+                format!("{}, {}{sh_str}", a64_reg(rn, sf, false), a64_reg(rm, sf, false)),
+                None,
+                None,
+            );
+        }
+        let mnem = match (opc, n_inv) {
+            (0, false) => "and",
+            (0, true) => "bic",
+            (1, false) => "orr",
+            (1, true) => "orn",
+            (2, false) => "eor",
+            (2, true) => "eon",
+            (3, false) => "ands",
+            _ => "bics",
+        };
+        return (
+            mnem.into(),
+            format!(
+                "{}, {}, {}{sh_str}",
+                a64_reg(rd, sf, false),
+                a64_reg(rn, sf, false),
+                a64_reg(rm, sf, false)
+            ),
+            None,
             None,
         );
     }
@@ -394,13 +609,9 @@ fn decode_arm64_word(
             return ("dw".into(), format!("0x{w:08x}"), None, None);
         }
         let note = if is_load {
-            adrp_pages[rn as usize].map(|pg| {
+            adrp_pages[rn as usize].and_then(|pg| {
                 let target = pg.wrapping_add(u64::from(imm12));
-                if let Some(sym) = iat_map.get(&target) {
-                    format!("IAT -> {sym}")
-                } else {
-                    format!("mem -> 0x{target:x}")
-                }
+                resolve_target_note(target, Some("mem ->"), iat_map, sym_map)
             })
         } else {
             None
@@ -419,6 +630,56 @@ fn decode_arm64_word(
             note,
             None,
         );
+    }
+    if (w & 0x3b20_0000) == 0x3800_0000 && matches!((w >> 10) & 3, 0 | 1 | 3) {
+        let size = (w >> 30) & 3;
+        let opc = (w >> 22) & 3;
+        let mode = (w >> 10) & 3;
+        let imm9 = sign_extend((w >> 12) & 0x1ff, 9);
+        let rn = (w >> 5) & 31;
+        let rt = w & 31;
+        let is_load = opc != 0;
+        let sf = (size == 3) || (opc == 2);
+        let mnem = if mode == 0 {
+            match (size, opc) {
+                (0, 0) => "sturb",
+                (0, 1) => "ldurb",
+                (1, 0) => "sturh",
+                (1, 1) => "ldurh",
+                (2, 0) | (3, 0) => "stur",
+                (2, 1) | (3, 1) => "ldur",
+                (2, 2) => "ldursw",
+                _ => "dw",
+            }
+        } else {
+            match (size, opc) {
+                (0, 0) => "strb",
+                (0, 1) => "ldrb",
+                (1, 0) => "strh",
+                (1, 1) => "ldrh",
+                (2, 0) | (3, 0) => "str",
+                (2, 1) | (3, 1) => "ldr",
+                (2, 2) => "ldrsw",
+                _ => "dw",
+            }
+        };
+        if mnem != "dw" {
+            if is_load && (rt as usize) < 31 {
+                adrp_pages[rt as usize] = None;
+            }
+            let addr = match mode {
+                1 => format!("[{}], #{}", a64_reg(rn, true, true), format_signed_hex(imm9)),
+                3 => format!("[{}, #{}]!", a64_reg(rn, true, true), format_signed_hex(imm9)),
+                _ if imm9 == 0 => format!("[{}]", a64_reg(rn, true, true)),
+                _ => format!("[{}, #{}]", a64_reg(rn, true, true), format_signed_hex(imm9)),
+            };
+            return (
+                mnem.into(),
+                format!("{}, {addr}", a64_reg(rt, sf, false)),
+                None,
+                None,
+            );
+        }
     }
     if (w & 0x3e00_0000) == 0x2800_0000 {
         let sf = (w >> 31) != 0;
@@ -443,20 +704,6 @@ fn decode_arm64_word(
             None,
         );
     }
-    if (w & 0x7fe0_ffe0) == 0x2a00_03e0 {
-        let sf = (w >> 31) != 0;
-        let rm = (w >> 16) & 31;
-        let rd = w & 31;
-        if (rd as usize) < 31 {
-            adrp_pages[rd as usize] = adrp_pages[rm as usize];
-        }
-        return (
-            "mov".into(),
-            format!("{}, {}", a64_reg(rd, sf, false), a64_reg(rm, sf, false)),
-            None,
-            None,
-        );
-    }
 
     ("dw".into(), format!("0x{w:08x}"), None, None)
 }
@@ -473,7 +720,7 @@ pub fn build_entry_cfg(insns: &[DisasmInsn]) -> Option<EntryCfg> {
         let is_uncond = matches!(ins.mnemonic.as_str(), "jmp" | "b" | "br" | "ret" | "ud2" | "int3" | "brk");
         let is_cond = (ins.mnemonic.starts_with('j') && ins.mnemonic != "jmp")
             || ins.mnemonic.starts_with("b.")
-            || matches!(ins.mnemonic.as_str(), "cbz" | "cbnz");
+            || matches!(ins.mnemonic.as_str(), "cbz" | "cbnz" | "tbz" | "tbnz");
         if is_uncond || is_cond {
             if idx + 1 < insns.len() {
                 leaders.insert(idx + 1);
@@ -512,7 +759,12 @@ pub fn build_entry_cfg(insns: &[DisasmInsn]) -> Option<EntryCfg> {
                     format!("{} {}", ins.mnemonic, ins.operands)
                 };
                 if let Some(ref note) = ins.note {
-                    if note.starts_with("IAT ->") || note.contains("PEB") || note.contains("syscall") {
+                    if note.starts_with("IAT ->")
+                        || note.starts_with("str:")
+                        || note.starts_with("fn:")
+                        || note.contains("PEB")
+                        || note.contains("syscall")
+                    {
                         s.push_str(&format!(" ; {note}"));
                     }
                 }
@@ -533,7 +785,7 @@ pub fn build_entry_cfg(insns: &[DisasmInsn]) -> Option<EntryCfg> {
         let is_uncond_jmp = matches!(last.mnemonic.as_str(), "jmp" | "b");
         let is_cond = (last.mnemonic.starts_with('j') && last.mnemonic != "jmp")
             || last.mnemonic.starts_with("b.")
-            || matches!(last.mnemonic.as_str(), "cbz" | "cbnz");
+            || matches!(last.mnemonic.as_str(), "cbz" | "cbnz" | "tbz" | "tbnz");
 
         if is_uncond_jmp {
             if let Some(t) = last.branch_target {
@@ -769,20 +1021,16 @@ fn rip_or_iat_note(
     m: &ModRmDecoded,
     label: &str,
     iat_map: &BTreeMap<u64, String>,
+    sym_map: &BTreeMap<u64, String>,
 ) -> Option<String> {
     if let Some(d) = m.rip_disp {
         let target = va
             .wrapping_add(total_len as u64)
             .wrapping_add(i64::from(d) as u64);
-        if let Some(sym) = iat_map.get(&target) {
-            return Some(format!("IAT -> {sym}"));
-        }
-        return Some(format!("{label} 0x{target:x}"));
+        return resolve_target_note(target, Some(label), iat_map, sym_map);
     }
     if let Some(abs) = m.abs_addr32 {
-        if let Some(sym) = iat_map.get(&u64::from(abs)) {
-            return Some(format!("IAT -> {sym}"));
-        }
+        return resolve_target_note(u64::from(abs), None, iat_map, sym_map);
     }
     None
 }
@@ -804,6 +1052,23 @@ fn read_u64(slice: &[u8], off: usize) -> Option<u64> {
     ]))
 }
 
+fn string_op_mnemonic(base: &str, sz: u8, pref: Prefixes, is_cmp_or_scas: bool) -> String {
+    let suffix = match sz {
+        1 => "b",
+        2 => "w",
+        8 => "q",
+        _ => "d",
+    };
+    let rep = if pref.rep_f3 {
+        if is_cmp_or_scas { "repe " } else { "rep " }
+    } else if pref.rep_f2 {
+        if is_cmp_or_scas { "repne " } else { "rep " }
+    } else {
+        ""
+    };
+    format!("{rep}{base}{suffix}")
+}
+
 type DecodedX86 = (usize, String, String, Option<String>, Option<u64>);
 
 fn decode_one(
@@ -811,6 +1076,7 @@ fn decode_one(
     va: u64,
     is_64: bool,
     iat_map: &BTreeMap<u64, String>,
+    sym_map: &BTreeMap<u64, String>,
 ) -> Option<DecodedX86> {
     if slice.len() >= 4 && slice[0] == 0xf3 && slice[1] == 0x0f && slice[2] == 0x1e {
         if slice[3] == 0xfa {
@@ -827,7 +1093,7 @@ fn decode_one(
         match slice[off] {
             0x66 => pref.op_size = true,
             0x67 => pref.addr_size = true,
-            0xf0 => {}
+            0xf0 => pref.lock = true,
             0xf2 => pref.rep_f2 = true,
             0xf3 => pref.rep_f3 = true,
             0x26 => pref.seg = Some("es"),
@@ -875,9 +1141,17 @@ fn decode_one(
                 let r = reg_name(8, def_op_size, true);
                 let acc = reg_name(0, def_op_size, true);
                 Some((off, "xchg".into(), format!("{r}, {acc}"), None, None))
+            } else if pref.rep_f3 {
+                Some((off, "pause".into(), String::new(), None, None))
             } else {
                 Some((off, "nop".into(), String::new(), None, None))
             }
+        }
+        0x91..=0x97 => {
+            let r = (op - 0x90) as usize | if pref.rex_b { 8 } else { 0 };
+            let reg = reg_name(r, def_op_size, pref.rex);
+            let acc = reg_name(0, def_op_size, pref.rex);
+            Some((off, "xchg".into(), format!("{reg}, {acc}"), None, None))
         }
         0x40..=0x47 if !is_64 => {
             let r = (op - 0x40) as usize;
@@ -903,10 +1177,51 @@ fn decode_one(
         )),
         0x9c => Some((off, if is_64 { "pushfq" } else { "pushfd" }.into(), String::new(), None, None)),
         0x9d => Some((off, if is_64 { "popfq" } else { "popfd" }.into(), String::new(), None, None)),
+        0x9e => Some((off, "sahf".into(), String::new(), None, None)),
+        0x9f => Some((off, "lahf".into(), String::new(), None, None)),
+        0xf5 => Some((off, "cmc".into(), String::new(), None, None)),
+        0xf8 => Some((off, "clc".into(), String::new(), None, None)),
+        0xf9 => Some((off, "stc".into(), String::new(), None, None)),
+        0xfc => Some((off, "cld".into(), String::new(), None, None)),
+        0xfd => Some((off, "std".into(), String::new(), None, None)),
+        0xa4 => Some((off, string_op_mnemonic("movs", 1, pref, false), String::new(), None, None)),
+        0xa5 => Some((off, string_op_mnemonic("movs", def_op_size, pref, false), String::new(), None, None)),
+        0xa6 => Some((off, string_op_mnemonic("cmps", 1, pref, true), String::new(), None, None)),
+        0xa7 => Some((off, string_op_mnemonic("cmps", def_op_size, pref, true), String::new(), None, None)),
+        0xa8 => {
+            let imm = *slice.get(off)?;
+            Some((off + 1, "test".into(), format!("al, 0x{imm:x}"), None, None))
+        }
+        0xa9 => {
+            if pref.op_size && !pref.rex_w {
+                let imm = read_u16(slice, off)?;
+                Some((off + 2, "test".into(), format!("ax, 0x{imm:x}"), None, None))
+            } else {
+                let imm = read_i32(slice, off)?;
+                let acc = if pref.rex_w { "rax" } else { "eax" };
+                let s = if pref.rex_w && imm < 0 {
+                    format_signed_hex(i64::from(imm))
+                } else {
+                    format!("0x{:x}", imm as u32)
+                };
+                Some((off + 4, "test".into(), format!("{acc}, {s}"), None, None))
+            }
+        }
+        0xaa => Some((off, string_op_mnemonic("stos", 1, pref, false), String::new(), None, None)),
+        0xab => Some((off, string_op_mnemonic("stos", def_op_size, pref, false), String::new(), None, None)),
+        0xac => Some((off, string_op_mnemonic("lods", 1, pref, false), String::new(), None, None)),
+        0xad => Some((off, string_op_mnemonic("lods", def_op_size, pref, false), String::new(), None, None)),
+        0xae => Some((off, string_op_mnemonic("scas", 1, pref, true), String::new(), None, None)),
+        0xaf => Some((off, string_op_mnemonic("scas", def_op_size, pref, true), String::new(), None, None)),
         0xc3 => Some((off, "ret".into(), String::new(), None, None)),
         0xc2 => {
             let imm = read_u16(slice, off)?;
             Some((off + 2, "ret".into(), format!("0x{imm:x}"), None, None))
+        }
+        0xc8 => {
+            let sz = read_u16(slice, off)?;
+            let nest = *slice.get(off + 2)?;
+            Some((off + 3, "enter".into(), format!("0x{sz:x}, 0x{nest:x}"), None, None))
         }
         0xc9 => Some((off, "leave".into(), String::new(), None, None)),
         0xcc => Some((off, "int3".into(), String::new(), Some("breakpoint".into()), None)),
@@ -954,7 +1269,7 @@ fn decode_one(
                 (format_signed_hex(i64::from(read_i32(slice, imm_off)?)), 4)
             };
             let len = imm_off + imm_len;
-            let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map);
+            let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
             Some((
                 len,
                 "imul".into(),
@@ -973,17 +1288,20 @@ fn decode_one(
             let rel = read_i32(slice, off)?;
             let len = off + 4;
             let target = va.wrapping_add(len as u64).wrapping_add(i64::from(rel) as u64);
-            Some((len, "call".into(), format!("0x{target:x}"), None, Some(target)))
+            let note = resolve_target_note(target, None, iat_map, sym_map);
+            Some((len, "call".into(), format!("0x{target:x}"), note, Some(target)))
         }
         0xe9 => {
             let rel = read_i32(slice, off)?;
             let len = off + 4;
             let target = va.wrapping_add(len as u64).wrapping_add(i64::from(rel) as u64);
-            let note = if rel.unsigned_abs() > 0x2000 {
-                Some("long/tail jump".into())
-            } else {
-                None
-            };
+            let note = resolve_target_note(target, None, iat_map, sym_map).or_else(|| {
+                if rel.unsigned_abs() > 0x2000 {
+                    Some("long/tail jump".into())
+                } else {
+                    None
+                }
+            });
             Some((len, "jmp".into(), format!("0x{target:x}"), note, Some(target)))
         }
         0xeb => {
@@ -1005,7 +1323,7 @@ fn decode_one(
             let note = match (is_64, pref.seg, addr) {
                 (true, Some("gs"), 0x60) | (false, Some("fs"), 0x30) => Some("PEB access".into()),
                 (true, Some("gs"), 0x30) | (false, Some("fs"), 0x18) => Some("TEB access".into()),
-                _ => iat_map.get(&addr).map(|s| format!("IAT -> {s}")),
+                _ => resolve_target_note(addr, None, iat_map, sym_map),
             };
             let operands = if op == 0xa0 || op == 0xa1 {
                 format!("{acc}, {mem}")
@@ -1023,13 +1341,19 @@ fn decode_one(
             let r = (op - 0xb8) as usize | if pref.rex_b { 8 } else { 0 };
             if pref.rex_w {
                 let imm = read_u64(slice, off)?;
-                Some((off + 8, "movabs".into(), format!("{}, 0x{imm:x}", reg_name(r, 8, pref.rex)), None, None))
+                let note = resolve_target_note(imm, None, iat_map, sym_map);
+                Some((off + 8, "movabs".into(), format!("{}, 0x{imm:x}", reg_name(r, 8, pref.rex)), note, None))
             } else if pref.op_size {
                 let imm = read_u16(slice, off)?;
                 Some((off + 2, "mov".into(), format!("{}, 0x{imm:x}", reg_name(r, 2, pref.rex)), None, None))
             } else {
                 let imm = read_i32(slice, off)? as u32;
-                Some((off + 4, "mov".into(), format!("{}, 0x{imm:x}", reg_name(r, 4, pref.rex)), None, None))
+                let note = if !is_64 {
+                    resolve_target_note(u64::from(imm), None, iat_map, sym_map)
+                } else {
+                    None
+                };
+                Some((off + 4, "mov".into(), format!("{}, 0x{imm:x}", reg_name(r, 4, pref.rex)), note, None))
             }
         }
 
@@ -1039,25 +1363,25 @@ fn decode_one(
                 0 => {
                     let m = decode_modrm(&slice[off..], pref, 1, is_64)?;
                     let len = off + m.len;
-                    let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map));
+                    let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map));
                     Some((len, alu.into(), format!("{}, {}", m.rm_str, reg_name(m.reg, 1, pref.rex)), note, None))
                 }
                 1 => {
                     let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
                     let len = off + m.len;
-                    let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map));
+                    let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map));
                     Some((len, alu.into(), format!("{}, {}", m.rm_str, reg_name(m.reg, def_op_size, pref.rex)), note, None))
                 }
                 2 => {
                     let m = decode_modrm(&slice[off..], pref, 1, is_64)?;
                     let len = off + m.len;
-                    let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map));
+                    let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map));
                     Some((len, alu.into(), format!("{}, {}", reg_name(m.reg, 1, pref.rex), m.rm_str), note, None))
                 }
                 3 => {
                     let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
                     let len = off + m.len;
-                    let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map));
+                    let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map));
                     Some((len, alu.into(), format!("{}, {}", reg_name(m.reg, def_op_size, pref.rex), m.rm_str), note, None))
                 }
                 4 => {
@@ -1099,7 +1423,7 @@ fn decode_one(
                 (format_signed_hex(i64::from(read_i32(slice, imm_off)?)), 4)
             };
             let len = imm_off + imm_len;
-            let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map));
+            let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map));
             Some((len, alu.into(), format!("{}, {imm_str}", m.rm_str), note, None))
         }
 
@@ -1107,15 +1431,23 @@ fn decode_one(
             let sz = if op == 0x84 { 1 } else { def_op_size };
             let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
             let len = off + m.len;
-            let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map);
+            let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
             Some((len, "test".into(), format!("{}, {}", m.rm_str, reg_name(m.reg, sz, pref.rex)), note, None))
+        }
+
+        0x86 | 0x87 => {
+            let sz = if op == 0x86 { 1 } else { def_op_size };
+            let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
+            let len = off + m.len;
+            let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+            Some((len, "xchg".into(), format!("{}, {}", m.rm_str, reg_name(m.reg, sz, pref.rex)), note, None))
         }
 
         0x88..=0x8b => {
             let sz = if op == 0x88 || op == 0x8a { 1 } else { def_op_size };
             let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
             let len = off + m.len;
-            let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map));
+            let note = peb_teb_note(pref, &m, is_64).or_else(|| rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map));
             let operands = if op == 0x88 || op == 0x89 {
                 format!("{}, {}", m.rm_str, reg_name(m.reg, sz, pref.rex))
             } else {
@@ -1128,7 +1460,7 @@ fn decode_one(
             let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
             let len = off + m.len;
             let rhs = m.rm_str.trim_start_matches(ptr_prefix(def_op_size));
-            let note = rip_or_iat_note(va, len, &m, "RIP-rel ->", iat_map);
+            let note = rip_or_iat_note(va, len, &m, "RIP-rel ->", iat_map, sym_map);
             Some((len, "lea".into(), format!("{}, {rhs}", reg_name(m.reg, def_op_size, pref.rex)), note, None))
         }
 
@@ -1167,7 +1499,7 @@ fn decode_one(
                 (s, 4)
             };
             let len = imm_off + imm_len;
-            let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map);
+            let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
             Some((len, "mov".into(), format!("{}, {imm_str}", m.rm_str), note, None))
         }
 
@@ -1215,10 +1547,10 @@ fn decode_one(
                 _ => return None,
             };
             let note = if matches!(raw_reg, 2 | 4) {
-                rip_or_iat_note(va, len, &m, "indirect IAT/RIP ->", iat_map)
+                rip_or_iat_note(va, len, &m, "indirect IAT/RIP ->", iat_map, sym_map)
                     .or_else(|| Some("indirect branch".into()))
             } else {
-                rip_or_iat_note(va, len, &m, "RIP-rel", iat_map)
+                rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map)
             };
             Some((len, mnem.into(), m.rm_str, note, None))
         }
@@ -1235,22 +1567,172 @@ fn decode_one(
                     let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
                     Some((off + m.len, "nop".into(), m.rm_str, None, None))
                 }
+                0x10 | 0x11 => {
+                    let sz = if pref.rep_f3 { 4 } else if pref.rep_f2 { 8 } else { 16 };
+                    let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
+                    let len = off + m.len;
+                    let mnem = if pref.rep_f3 {
+                        "movss"
+                    } else if pref.rep_f2 {
+                        "movsd"
+                    } else if pref.op_size {
+                        "movupd"
+                    } else {
+                        "movups"
+                    };
+                    let xmm = format!("xmm{}", m.reg & 15);
+                    let rhs = if !m.is_mem { format!("xmm{}", (*slice.get(off)? & 7) | if pref.rex_b { 8 } else { 0 }) } else { m.rm_str.clone() };
+                    let operands = if op2 == 0x10 { format!("{xmm}, {rhs}") } else { format!("{rhs}, {xmm}") };
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), operands, note, None))
+                }
+                0x28 | 0x29 => {
+                    let m = decode_modrm(&slice[off..], pref, 16, is_64)?;
+                    let len = off + m.len;
+                    let mnem = if pref.op_size { "movapd" } else { "movaps" };
+                    let xmm = format!("xmm{}", m.reg & 15);
+                    let operands = if op2 == 0x28 {
+                        format!("{xmm}, {}", m.rm_str)
+                    } else {
+                        format!("{}, {xmm}", m.rm_str)
+                    };
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), operands, note, None))
+                }
+                0x2e | 0x2f => {
+                    let sz = if pref.op_size { 8 } else { 4 };
+                    let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
+                    let len = off + m.len;
+                    let mnem = match (op2, pref.op_size) {
+                        (0x2e, false) => "ucomiss",
+                        (0x2e, true) => "ucomisd",
+                        (_, false) => "comiss",
+                        (_, true) => "comisd",
+                    };
+                    let rhs = if !m.is_mem { format!("xmm{}", (*slice.get(off)? & 7) | if pref.rex_b { 8 } else { 0 }) } else { m.rm_str.clone() };
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), format!("xmm{}, {rhs}", m.reg & 15), note, None))
+                }
                 0x57 => {
                     let m = decode_modrm(&slice[off..], pref, 16, is_64)?;
                     let len = off + m.len;
                     let mnem = if pref.op_size { "xorpd" } else { "xorps" };
                     Some((len, mnem.into(), format!("xmm{}, {}", m.reg & 15, m.rm_str), None, None))
                 }
-                0xef => {
+                0x6e | 0x7e if pref.op_size || pref.rep_f3 => {
+                    let is_q = pref.rex_w || (op2 == 0x7e && pref.rep_f3);
+                    let sz = if is_q { 8 } else { 4 };
+                    let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
+                    let len = off + m.len;
+                    let mnem = if is_q { "movq" } else { "movd" };
+                    let xmm = format!("xmm{}", m.reg & 15);
+                    let operands = if op2 == 0x6e || pref.rep_f3 {
+                        let rhs = if !m.is_mem && pref.rep_f3 {
+                            format!("xmm{}", (*slice.get(off)? & 7) | if pref.rex_b { 8 } else { 0 })
+                        } else {
+                            m.rm_str.clone()
+                        };
+                        format!("{xmm}, {rhs}")
+                    } else {
+                        format!("{}, {xmm}", m.rm_str)
+                    };
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), operands, note, None))
+                }
+                0x6f | 0x7f if pref.op_size || pref.rep_f3 => {
+                    let m = decode_modrm(&slice[off..], pref, 16, is_64)?;
+                    let len = off + m.len;
+                    let mnem = if pref.rep_f3 { "movdqu" } else { "movdqa" };
+                    let xmm = format!("xmm{}", m.reg & 15);
+                    let operands = if op2 == 0x6f {
+                        format!("{xmm}, {}", m.rm_str)
+                    } else {
+                        format!("{}, {xmm}", m.rm_str)
+                    };
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), operands, note, None))
+                }
+                0xd6 if pref.op_size => {
+                    let m = decode_modrm(&slice[off..], pref, 8, is_64)?;
+                    let len = off + m.len;
+                    let rhs = if !m.is_mem {
+                        format!("xmm{}", (*slice.get(off)? & 7) | if pref.rex_b { 8 } else { 0 })
+                    } else {
+                        m.rm_str.clone()
+                    };
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, "movq".into(), format!("{rhs}, xmm{}", m.reg & 15), note, None))
+                }
+                0xdb | 0xeb | 0xef => {
                     let op_sz = if pref.op_size { 16 } else { 8 };
                     let m = decode_modrm(&slice[off..], pref, op_sz, is_64)?;
                     let len = off + m.len;
+                    let mnem = match op2 {
+                        0xdb => "pand",
+                        0xeb => "por",
+                        _ => "pxor",
+                    };
                     let lhs = if pref.op_size {
                         format!("xmm{}", m.reg & 15)
                     } else {
                         format!("mm{}", m.reg & 7)
                     };
-                    Some((len, "pxor".into(), format!("{lhs}, {}", m.rm_str), None, None))
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), format!("{lhs}, {}", m.rm_str), note, None))
+                }
+                0x38 => {
+                    let op3 = *slice.get(off)?;
+                    off += 1;
+                    if pref.rep_f2 && (op3 == 0xf0 || op3 == 0xf1) {
+                        let src_sz = if op3 == 0xf0 { 1 } else { def_op_size };
+                        let dst_sz = if pref.rex_w { 8 } else { 4 };
+                        let m = decode_modrm(&slice[off..], pref, src_sz, is_64)?;
+                        let len = off + m.len;
+                        let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                        return Some((
+                            len,
+                            "crc32".into(),
+                            format!("{}, {}", reg_name(m.reg, dst_sz, pref.rex), m.rm_str),
+                            note,
+                            None,
+                        ));
+                    }
+                    if pref.op_size && (0xdb..=0xdf).contains(&op3) {
+                        let m = decode_modrm(&slice[off..], pref, 16, is_64)?;
+                        let len = off + m.len;
+                        let mnem = match op3 {
+                            0xdb => "aesimc",
+                            0xdc => "aesenc",
+                            0xdd => "aesenclast",
+                            0xde => "aesdec",
+                            _ => "aesdeclast",
+                        };
+                        return Some((
+                            len,
+                            mnem.into(),
+                            format!("xmm{}, {}", m.reg & 15, m.rm_str),
+                            Some("AES-NI instruction".into()),
+                            None,
+                        ));
+                    }
+                    None
+                }
+                0x3a => {
+                    let op3 = *slice.get(off)?;
+                    off += 1;
+                    if pref.op_size && op3 == 0xdf {
+                        let m = decode_modrm(&slice[off..], pref, 16, is_64)?;
+                        let imm = *slice.get(off + m.len)?;
+                        let len = off + m.len + 1;
+                        return Some((
+                            len,
+                            "aeskeygenassist".into(),
+                            format!("xmm{}, {}, 0x{imm:x}", m.reg & 15, m.rm_str),
+                            Some("AES-NI keygen".into()),
+                            None,
+                        ));
+                    }
+                    None
                 }
                 0x80..=0x8f => {
                     let rel = read_i32(slice, off)?;
@@ -1265,8 +1747,69 @@ fn decode_one(
                 0x40..=0x4f => {
                     let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
                     let len = off + m.len;
-                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map);
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
                     Some((len, format!("cmov{}", CC[(op2 - 0x40) as usize]), format!("{}, {}", reg_name(m.reg, def_op_size, pref.rex), m.rm_str), note, None))
+                }
+                0xa3 | 0xab | 0xb3 | 0xbb => {
+                    let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
+                    let len = off + m.len;
+                    let mnem = match op2 {
+                        0xa3 => "bt",
+                        0xab => "bts",
+                        0xb3 => "btr",
+                        _ => "btc",
+                    };
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), format!("{}, {}", m.rm_str, reg_name(m.reg, def_op_size, pref.rex)), note, None))
+                }
+                0xba => {
+                    let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
+                    let mnem = match m.reg & 7 {
+                        4 => "bt",
+                        5 => "bts",
+                        6 => "btr",
+                        7 => "btc",
+                        _ => return None,
+                    };
+                    let imm = *slice.get(off + m.len)?;
+                    let len = off + m.len + 1;
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), format!("{}, 0x{imm:x}", m.rm_str), note, None))
+                }
+                0xbc | 0xbd => {
+                    let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
+                    let len = off + m.len;
+                    let mnem = match (op2, pref.rep_f3) {
+                        (0xbc, true) => "tzcnt",
+                        (0xbd, true) => "lzcnt",
+                        (0xbc, false) => "bsf",
+                        _ => "bsr",
+                    };
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, mnem.into(), format!("{}, {}", reg_name(m.reg, def_op_size, pref.rex), m.rm_str), note, None))
+                }
+                0xb0 | 0xb1 => {
+                    let sz = if op2 == 0xb0 { 1 } else { def_op_size };
+                    let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
+                    let len = off + m.len;
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    let mnem = if pref.lock { "lock cmpxchg" } else { "cmpxchg" };
+                    Some((len, mnem.into(), format!("{}, {}", m.rm_str, reg_name(m.reg, sz, pref.rex)), note, None))
+                }
+                0xc0 | 0xc1 => {
+                    let sz = if op2 == 0xc0 { 1 } else { def_op_size };
+                    let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
+                    let len = off + m.len;
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    let mnem = if pref.lock { "lock xadd" } else { "xadd" };
+                    Some((len, mnem.into(), format!("{}, {}", m.rm_str, reg_name(m.reg, sz, pref.rex)), note, None))
+                }
+                0xc3 => {
+                    let sz = if pref.rex_w { 8 } else { 4 };
+                    let m = decode_modrm(&slice[off..], pref, sz, is_64)?;
+                    let len = off + m.len;
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
+                    Some((len, "movnti".into(), format!("{}, {}", m.rm_str, reg_name(m.reg, sz, pref.rex)), note, None))
                 }
                 0xaf => {
                     let m = decode_modrm(&slice[off..], pref, def_op_size, is_64)?;
@@ -1277,7 +1820,7 @@ fn decode_one(
                     let m = decode_modrm(&slice[off..], pref, src_sz, is_64)?;
                     let len = off + m.len;
                     let mnem = if op2 == 0xb6 || op2 == 0xb7 { "movzx" } else { "movsx" };
-                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map);
+                    let note = rip_or_iat_note(va, len, &m, "RIP-rel", iat_map, sym_map);
                     Some((len, mnem.into(), format!("{}, {}", reg_name(m.reg, def_op_size, pref.rex), m.rm_str), note, None))
                 }
                 _ => None,
