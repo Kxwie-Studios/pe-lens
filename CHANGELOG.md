@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.6.0
+
+### Added
+- **Full `iced-x86` Disassembler & Recursive-Descent CFG (`src/disasm.rs`)**: Replaced the hand-rolled x86 decoder with `iced-x86` for full x86/x64 decoding (SSE/AVX2/AVX-512, VEX/EVEX, AES-NI, SHA-NI, `SYSCALL`, `RDTSC`, `CPUID`), kept the ARM64 decoder, and added `disassemble_recursive_cfg` with switch jump-table recovery (`JumpTableCandidate`).
+- **ELF32/ELF64 & Mach-O 64 / Universal Fat Support (`src/elf.rs`, `src/macho.rs`, `src/lib.rs`)**: Added pure-safe-Rust (`#![forbid(unsafe_code)]`) parsers and CLI auto-detection for Linux ELF binaries (segments, sections, entropy, `DT_NEEDED`, symbols, `PIE`/`NX`/`RELRO`/`Canary`/`Fortify`) and macOS Mach-O / Universal Fat binaries (`LC_SEGMENT_64`, `LC_LOAD_DYLIB`, `LC_MAIN`, `LC_SYMTAB`, `LC_UUID`, `LC_CODE_SIGNATURE`, mitigations, x64/ARM64 disassembly).
+- **Local MSF 7.00 PDB Symbol Loader (`src/pdb.rs`)**: Parses sibling `.pdb` files in pure safe Rust to recover `S_PUB32`, `S_GPROC32`, and `S_LPROC32` function symbols automatically during PE analysis.
+- **Stdio MCP Server (`pe-lens mcp`, `src/mcp.rs`)**: Exposes `analyze_binary`, `disassemble_function`, `get_xrefs`, `search_bytes`, and `diff_binaries` over JSON-RPC 2.0 stdio.
+
 ## v2.5.0
 
 ### Added

@@ -138,8 +138,16 @@ fn diff_reports_internal(
     let added_capabilities: Vec<String> = cand_caps.difference(&base_caps).cloned().collect();
     let removed_capabilities: Vec<String> = base_caps.difference(&cand_caps).cloned().collect();
 
-    let rich_changed = baseline.pe.rich_header.as_ref().map(|r| r.hash_blake3.as_str())
-        != candidate.pe.rich_header.as_ref().map(|r| r.hash_blake3.as_str());
+    let rich_changed = baseline
+        .pe
+        .rich_header
+        .as_ref()
+        .map(|r| r.hash_blake3.as_str())
+        != candidate
+            .pe
+            .rich_header
+            .as_ref()
+            .map(|r| r.hash_blake3.as_str());
     let mitigation_deltas = diff_mitigations(&baseline.pe.mitigations, &candidate.pe.mitigations);
     let entry_disasm_diff = diff_disasm(&baseline.pe.entry_disasm, &candidate.pe.entry_disasm);
 
@@ -215,23 +223,38 @@ fn diff_disasm(base: &[DisasmInsn], cand: &[DisasmInsn]) -> Vec<DisasmDiffLine> 
     let (mut i, mut j) = (0usize, 0usize);
     while i < n && j < m {
         if a[i] == b[j] {
-            out.push(DisasmDiffLine { op: "=".into(), text: a[i].clone() });
+            out.push(DisasmDiffLine {
+                op: "=".into(),
+                text: a[i].clone(),
+            });
             i += 1;
             j += 1;
         } else if dp[i + 1][j] >= dp[i][j + 1] {
-            out.push(DisasmDiffLine { op: "-".into(), text: a[i].clone() });
+            out.push(DisasmDiffLine {
+                op: "-".into(),
+                text: a[i].clone(),
+            });
             i += 1;
         } else {
-            out.push(DisasmDiffLine { op: "+".into(), text: b[j].clone() });
+            out.push(DisasmDiffLine {
+                op: "+".into(),
+                text: b[j].clone(),
+            });
             j += 1;
         }
     }
     while i < n {
-        out.push(DisasmDiffLine { op: "-".into(), text: a[i].clone() });
+        out.push(DisasmDiffLine {
+            op: "-".into(),
+            text: a[i].clone(),
+        });
         i += 1;
     }
     while j < m {
-        out.push(DisasmDiffLine { op: "+".into(), text: b[j].clone() });
+        out.push(DisasmDiffLine {
+            op: "+".into(),
+            text: b[j].clone(),
+        });
         j += 1;
     }
     out
@@ -305,7 +328,12 @@ fn index_sections(sections: &[SectionInfo]) -> BTreeMap<String, &SectionInfo> {
 
 fn collect_import_set(report: &AnalysisReport) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
-    for dll in report.pe.imports.iter().chain(report.pe.delay_imports.iter()) {
+    for dll in report
+        .pe
+        .imports
+        .iter()
+        .chain(report.pe.delay_imports.iter())
+    {
         for f in &dll.functions {
             set.insert(format!("{}!{}", dll.dll.to_ascii_lowercase(), f));
         }

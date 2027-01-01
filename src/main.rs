@@ -5,7 +5,10 @@ use std::fs;
 use std::process;
 
 use pe_lens::diff::diff_reports_with_bytes;
+use pe_lens::elf::{format_elf_text, is_elf, parse_elf};
 use pe_lens::html_ui::render_html;
+use pe_lens::macho::{format_macho_text, is_macho, parse_macho};
+use pe_lens::mcp::serve_mcp_stdio;
 use pe_lens::report::{format_diff_text, format_text_extended};
 use pe_lens::server::{serve_ui_multi, serve_ui_with_bytes};
 use pe_lens::{analyze_file, analyze_file_with_bytes, AnalyzeOptions};
@@ -40,6 +43,14 @@ fn main() {
 
     if args[0] == "batch" {
         run_batch_command(&args[1..]);
+        return;
+    }
+
+    if args[0] == "mcp" {
+        if let Err(err) = serve_mcp_stdio() {
+            eprintln!("error: MCP server failed: {err}");
+            process::exit(1);
+        }
         return;
     }
 
@@ -123,6 +134,41 @@ fn main() {
         include_string_sample: show_strings || launch_ui || html_out.is_some(),
     };
 
+    if let Ok(peek) = fs::read(&path) {
+        if is_elf(&peek) {
+            match parse_elf(&path, &peek, min_str) {
+                Ok(rep) => {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+                    } else {
+                        print!("{}", format_elf_text(&rep, show_disasm));
+                    }
+                    return;
+                }
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    process::exit(1);
+                }
+            }
+        }
+        if is_macho(&peek) {
+            match parse_macho(&path, &peek, min_str) {
+                Ok(rep) => {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+                    } else {
+                        print!("{}", format_macho_text(&rep, show_disasm));
+                    }
+                    return;
+                }
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    process::exit(1);
+                }
+            }
+        }
+    }
+
     let (report, raw_bytes) = match analyze_file_with_bytes(&path, &options) {
         Ok(r) => r,
         Err(err) => {
@@ -144,7 +190,9 @@ fn main() {
     }
 
     if launch_ui {
-        if let Err(err) = serve_ui_with_bytes(Some((report, raw_bytes)), port, !no_open, !browser_tab) {
+        if let Err(err) =
+            serve_ui_with_bytes(Some((report, raw_bytes)), port, !no_open, !browser_tab)
+        {
             eprintln!("error: failed to launch GUI server: {err}");
             process::exit(1);
         }
@@ -299,27 +347,24 @@ fn run_batch_command(args: &[String]) {
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).unwrap_or_default()
+        );
     } else {
         println!(
             "{:<5} {:<21} {:<7} {:<10} {:<18} TARGET",
             "SCORE", "VERDICT", "ARCH", "SIZE", "IMPHASH"
         );
         for r in &rows {
-            let imp = r
-                .pe
-                .imphash
-                .as_deref()
-                .map(|s| &s[..s.len().min(16)])
-                .unwrap_or("-");
+            let imp =
+                r.pe.imphash
+                    .as_deref()
+                    .map(|s| &s[..s.len().min(16)])
+                    .unwrap_or("-");
             println!(
                 "{:<5} {:<21} {:<7} {:<10} {:<18} {}",
-                r.triage.score,
-                r.triage.verdict,
-                r.pe.machine,
-                r.file_size,
-                imp,
-                r.target
+                r.triage.score, r.triage.verdict, r.pe.machine, r.file_size, imp, r.target
             );
         }
         println!("\nScanned {} PE file(s).", rows.len());
@@ -360,7 +405,10 @@ fn run_diff_command(args: &[String]) {
     };
     let diff = diff_reports_with_bytes(&base, &base_raw, &cand, &cand_raw);
     if json {
-        println!("{}", serde_json::to_string_pretty(&diff).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&diff).unwrap_or_default()
+        );
     } else {
         print!("{}", format_diff_text(&diff));
     }
@@ -378,13 +426,14 @@ fn parse_port(val: Option<&String>) -> u16 {
 
 fn print_usage() {
     println!(
-        "pe-lens {} - PE32+ binary & reverse-engineering workstation\n\n\
+        "pe-lens {} - PE32+/ELF/Mach-O binary & reverse-engineering workstation\n\n\
          USAGE:\n    \
          pe-lens                           Launch visual GUI workstation (default on double-click)\n    \
-         pe-lens <file> [OPTIONS]\n    \
+         pe-lens <file> [OPTIONS]          Inspect PE32+, ELF32/64, or Mach-O 64/Universal binary\n    \
          pe-lens ui [file...] [--port <n>] [--browser] [--no-open]\n    \
          pe-lens diff <baseline> <candidate> [--json]\n    \
-         pe-lens batch <file_or_dir>... [--recursive] [--json]\n\n\
+         pe-lens batch <file_or_dir>... [--recursive] [--json]\n    \
+         pe-lens mcp                       Start stdio JSON-RPC 2.0 MCP server for LLM agents\n\n\
          OPTIONS:\n    \
          --ui              Open interactive visual workstation GUI\n    \
          --browser         Open GUI in a regular browser tab instead of standalone app window\n    \

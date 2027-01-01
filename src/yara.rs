@@ -3,11 +3,7 @@ use std::fmt::Write;
 use crate::AnalysisReport;
 
 pub fn generate_yara(report: &AnalysisReport) -> String {
-    let base_name = report
-        .target
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("sample");
+    let base_name = report.target.rsplit(['/', '\\']).next().unwrap_or("sample");
     let rule_name = sanitize_ident(base_name);
     let max_size = ((report.file_size as f64 * 1.25).ceil() as usize).max(65536);
     let max_kb = max_size.div_ceil(1024);
@@ -16,7 +12,11 @@ pub fn generate_yara(report: &AnalysisReport) -> String {
     let _ = writeln!(out, "import \"pe\"\n");
     let _ = writeln!(out, "rule pe_lens_{rule_name} {{");
     let _ = writeln!(out, "    meta:");
-    let _ = writeln!(out, "        generator = \"pe-lens v{}\"", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(
+        out,
+        "        generator = \"pe-lens v{}\"",
+        env!("CARGO_PKG_VERSION")
+    );
     let _ = writeln!(out, "        target = \"{}\"", escape_yara(base_name));
     let _ = writeln!(out, "        sha256 = \"{}\"", report.sha256);
     let _ = writeln!(out, "        blake3 = \"{}\"", report.blake3);
@@ -50,7 +50,11 @@ pub fn generate_yara(report: &AnalysisReport) -> String {
     if let Some(pdb) = &report.pe.pdb_path {
         let pdb_name = pdb.rsplit(['\\', '/']).next().unwrap_or(pdb);
         if pdb_name.len() >= 5 {
-            let _ = writeln!(strings_block, "        $pdb = \"{}\" ascii nocase", escape_yara(pdb_name));
+            let _ = writeln!(
+                strings_block,
+                "        $pdb = \"{}\" ascii nocase",
+                escape_yara(pdb_name)
+            );
             other_vars.push("$pdb".to_string());
             has_pdb = true;
         }
@@ -190,5 +194,8 @@ fn format_ep_pattern_with_wildcards(
         return tokens.join(" ");
     }
 
-    raw.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+    raw.iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }

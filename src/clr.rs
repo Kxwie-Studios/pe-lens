@@ -77,7 +77,9 @@ where
 
     if metadata_rva != 0 && metadata_size >= 16 {
         if let Some(meta_off) = rva_to_off(metadata_rva) {
-            let meta_end = meta_off.saturating_add(metadata_size as usize).min(data.len());
+            let meta_end = meta_off
+                .saturating_add(metadata_size as usize)
+                .min(data.len());
             if meta_off + 16 <= meta_end && &data[meta_off..meta_off + 4] == b"BSJB" {
                 let ver_len = read_u32(data, meta_off + 12).unwrap_or(0) as usize;
                 let ver_start = meta_off + 16;
@@ -135,7 +137,8 @@ where
                         });
                     }
 
-                    if let (Some((t_off, t_end)), Some((s_off, s_end))) = (tilde_span, strings_span) {
+                    if let (Some((t_off, t_end)), Some((s_off, s_end))) = (tilde_span, strings_span)
+                    {
                         parse_tilde_tables(
                             &data[t_off..t_end],
                             &data[s_off..s_end],
@@ -207,11 +210,19 @@ fn parse_tilde_tables(
     *method_def_count = row_counts[0x06];
 
     let small_idx = |tid: usize| -> usize {
-        if row_counts[tid] < 65536 { 2 } else { 4 }
+        if row_counts[tid] < 65536 {
+            2
+        } else {
+            4
+        }
     };
     let coded_idx = |tids: &[usize], tag_bits: u32| -> usize {
         let max_rows = tids.iter().map(|&t| row_counts[t]).max().unwrap_or(0);
-        if max_rows < (1u32 << (16 - tag_bits)) { 2 } else { 4 }
+        if max_rows < (1u32 << (16 - tag_bits)) {
+            2
+        } else {
+            4
+        }
     };
 
     let res_scope = coded_idx(&[0x00, 0x1a, 0x23, 0x01], 2);
@@ -219,7 +230,10 @@ fn parse_tilde_tables(
     let member_ref_parent = coded_idx(&[0x02, 0x01, 0x1a, 0x06, 0x1b], 3);
     let has_const = coded_idx(&[0x04, 0x08, 0x17], 2);
     let has_ca = coded_idx(
-        &[0x06, 0x04, 0x01, 0x02, 0x08, 0x09, 0x0a, 0x00, 0x0e, 0x17, 0x14, 0x11, 0x1a, 0x1b, 0x20, 0x23, 0x26, 0x27, 0x28, 0x2a, 0x2c, 0x2b],
+        &[
+            0x06, 0x04, 0x01, 0x02, 0x08, 0x09, 0x0a, 0x00, 0x0e, 0x17, 0x14, 0x11, 0x1a, 0x1b,
+            0x20, 0x23, 0x26, 0x27, 0x28, 0x2a, 0x2c, 0x2b,
+        ],
         5,
     );
     let ca_type = coded_idx(&[0x06, 0x0a], 3);
@@ -333,5 +347,7 @@ fn read_u32(data: &[u8], off: usize) -> Option<u32> {
 
 fn read_u64(data: &[u8], off: usize) -> Option<u64> {
     let b = data.get(off..off + 8)?;
-    Some(u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+    Some(u64::from_le_bytes([
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+    ]))
 }

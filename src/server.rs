@@ -48,9 +48,13 @@ impl SessionState {
                 }
             }
         }
-        let ctx_opt = raw
-            .as_ref()
-            .map(|bytes| Arc::new(build_symbol_context(bytes, &report.pe, &report.crypto_constants)));
+        let ctx_opt = raw.as_ref().map(|bytes| {
+            Arc::new(build_symbol_context(
+                bytes,
+                &report.pe,
+                &report.crypto_constants,
+            ))
+        });
         self.reports.insert(sha.clone(), report);
         self.report_order.push_back(sha.clone());
 
@@ -62,7 +66,8 @@ impl SessionState {
             }
             let len = bytes.len();
             while self.raw_order.len() >= MAX_RAW_FILES
-                || (self.raw_total.saturating_add(len) > MAX_RAW_TOTAL_BYTES && !self.raw_order.is_empty())
+                || (self.raw_total.saturating_add(len) > MAX_RAW_TOTAL_BYTES
+                    && !self.raw_order.is_empty())
             {
                 if let Some(evict) = self.raw_order.pop_front() {
                     if let Some(removed) = self.raw_bytes.remove(&evict) {
@@ -105,7 +110,12 @@ pub fn serve_ui(
     open_browser: bool,
     app_window: bool,
 ) -> std::io::Result<()> {
-    serve_ui_with_bytes(initial.map(|r| (r, Vec::new())), port, open_browser, app_window)
+    serve_ui_with_bytes(
+        initial.map(|r| (r, Vec::new())),
+        port,
+        open_browser,
+        app_window,
+    )
 }
 
 pub fn serve_ui_with_bytes(
@@ -142,7 +152,10 @@ pub fn serve_ui_multi(
     }
     let shutdown = Arc::new(AtomicBool::new(false));
 
-    println!("pe-lens v{} GUI running at {url}", env!("CARGO_PKG_VERSION"));
+    println!(
+        "pe-lens v{} GUI running at {url}",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("Drop any .exe / .dll / .sys into the window. Press Ctrl+C or click Quit in the GUI to exit.");
 
     if open_browser {
@@ -195,7 +208,10 @@ pub fn handle_connection_with_csrf(
     handle_connection_internal(stream, index_html, Some(store), None, Some(csrf_token))
 }
 
-fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> std::io::Result<Option<String>> {
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
     let mut buf = Vec::with_capacity(128);
     let mut total = 0usize;
     loop {
@@ -306,7 +322,12 @@ fn handle_connection_internal(
     }
 
     if method == "GET" && target == "/api/health" {
-        write_response(&mut stream, "200 OK", "application/json", br#"{"status":"ok"}"#)?;
+        write_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            br#"{"status":"ok"}"#,
+        )?;
         return Ok(());
     }
 
@@ -342,7 +363,12 @@ fn handle_connection_internal(
             .and_then(|g| g.reports.get(&sha).cloned());
         if let Some(rep) = report {
             let exported = render_html_session(&[rep], false, "");
-            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", exported.as_bytes())?;
+            write_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                exported.as_bytes(),
+            )?;
         } else {
             write_response(
                 &mut stream,
@@ -374,7 +400,12 @@ fn handle_connection_internal(
     }
 
     if method == "POST" && target == "/api/shutdown" {
-        write_response(&mut stream, "200 OK", "application/json", br#"{"status":"stopping"}"#)?;
+        write_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            br#"{"status":"stopping"}"#,
+        )?;
         if let Some((flag, addr)) = shutdown {
             flag.store(true, Ordering::Release);
             let _ = TcpStream::connect(addr);
@@ -407,7 +438,8 @@ fn handle_connection_internal(
             return Ok(());
         }
 
-        let name = extract_query_param(target, "name").unwrap_or_else(|| "uploaded.bin".to_string());
+        let name =
+            extract_query_param(target, "name").unwrap_or_else(|| "uploaded.bin".to_string());
         let opts = AnalyzeOptions {
             min_string_len: 5,
             include_string_sample: true,
@@ -424,7 +456,12 @@ fn handle_connection_internal(
             }
             Err(err) => {
                 let msg = serde_json::json!({ "error": err.to_string() }).to_string();
-                write_response(&mut stream, "400 Bad Request", "application/json", msg.as_bytes())?;
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    msg.as_bytes(),
+                )?;
             }
         }
         return Ok(());
@@ -523,7 +560,9 @@ fn handle_search_request(
             let matched = pattern.iter().enumerate().all(|(k, want)| match want {
                 None => true,
                 Some(b) => {
-                    if ascii_ci || (utf16_ci && (k & 1) == 0 && pattern.get(k + 1) == Some(&Some(0))) {
+                    if ascii_ci
+                        || (utf16_ci && (k & 1) == 0 && pattern.get(k + 1) == Some(&Some(0)))
+                    {
                         raw[i + k].eq_ignore_ascii_case(b)
                     } else {
                         raw[i + k] == *b
@@ -577,7 +616,10 @@ fn parse_hex_pattern(raw: &str) -> Option<Vec<Option<u8>>> {
             }
         }
     } else {
-        let clean = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")).unwrap_or(trimmed);
+        let clean = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+            .unwrap_or(trimmed);
         if clean.len() % 2 != 0 {
             return None;
         }
@@ -673,7 +715,10 @@ fn handle_hex_request(
 
 fn parse_num(raw: &str) -> Option<usize> {
     let trimmed = raw.trim();
-    if let Some(hex_str) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+    if let Some(hex_str) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
         usize::from_str_radix(hex_str, 16).ok()
     } else {
         trimmed.parse::<usize>().ok()
@@ -796,7 +841,12 @@ fn handle_disasm_request(
         }
         Err(msg) => {
             let err = serde_json::json!({ "error": msg }).to_string();
-            write_response(stream, "400 Bad Request", "application/json", err.as_bytes())
+            write_response(
+                stream,
+                "400 Bad Request",
+                "application/json",
+                err.as_bytes(),
+            )
         }
     }
 }

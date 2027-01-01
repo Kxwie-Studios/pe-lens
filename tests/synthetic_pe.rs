@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use pe_lens::diff::diff_reports;
-use pe_lens::disasm::{build_entry_cfg, disassemble_arm64, disassemble_entry, disassemble_entry_with_iat};
+use pe_lens::disasm::{
+    build_entry_cfg, disassemble_arm64, disassemble_entry, disassemble_entry_with_iat,
+};
 use pe_lens::entropy::{byte_histogram, md5_hex};
 use pe_lens::html_ui::{render_html, render_html_session};
 use pe_lens::report::format_text_extended;
@@ -26,7 +28,11 @@ struct PeFixture {
 fn build_synthetic_pe64(fixture: &PeFixture) -> Vec<u8> {
     let pe_offset: usize = 0x100;
     let opt_size: usize = 240;
-    let num_sections: usize = if fixture.with_imports || fixture.with_tls { 2 } else { 1 };
+    let num_sections: usize = if fixture.with_imports || fixture.with_tls {
+        2
+    } else {
+        1
+    };
     let headers_raw_size: usize = 0x400;
 
     let mut buf = vec![0u8; headers_raw_size];
@@ -74,7 +80,8 @@ fn build_synthetic_pe64(fixture: &PeFixture) -> Vec<u8> {
 
     let mut sec_table = opt + opt_size;
     buf[sec_table..sec_table + 8].copy_from_slice(&fixture.sec_name);
-    buf[sec_table + 8..sec_table + 12].copy_from_slice(&(fixture.sec_payload.len() as u32).to_le_bytes());
+    buf[sec_table + 8..sec_table + 12]
+        .copy_from_slice(&(fixture.sec_payload.len() as u32).to_le_bytes());
     buf[sec_table + 12..sec_table + 16].copy_from_slice(&0x1000u32.to_le_bytes());
     buf[sec_table + 16..sec_table + 20].copy_from_slice(&sec0_raw_size.to_le_bytes());
     buf[sec_table + 20..sec_table + 24].copy_from_slice(&sec0_raw_off.to_le_bytes());
@@ -167,7 +174,11 @@ fn parses_clean_pe_rich_header_imphash_and_api_graph() {
     assert_eq!(rich.entries[0].tool_name, "Utc1900_C");
     assert_eq!(report.triage.api_graph.links.len(), 2);
     assert!(report.triage.signatures.iter().any(|s| s.name == "MSVC"));
-    assert!(report.pe.data_directories.iter().any(|d| d.name == "Import"));
+    assert!(report
+        .pe
+        .data_directories
+        .iter()
+        .any(|d| d.name == "Import"));
 
     let html = render_html(Some(&report), false);
     assert!(html.contains("pe-lens"));
@@ -185,19 +196,14 @@ fn parses_clean_pe_rich_header_imphash_and_api_graph() {
 fn disassembles_x64_entrypoint_detects_crypto_and_serves_live_hex() {
     let mut payload = vec![0x90u8; 512];
     let prologue: &[u8] = &[
-        0xf3, 0x0f, 0x1e, 0xfa,
-        0x48, 0x83, 0xec, 0x28,
-        0x65, 0x48, 0x8b, 0x04, 0x25, 0x60, 0x00, 0x00, 0x00,
-        0xe8, 0x10, 0x00, 0x00, 0x00,
-        0x0f, 0x05,
-        0x48, 0x83, 0xc4, 0x28,
-        0xc3,
+        0xf3, 0x0f, 0x1e, 0xfa, 0x48, 0x83, 0xec, 0x28, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x60, 0x00,
+        0x00, 0x00, 0xe8, 0x10, 0x00, 0x00, 0x00, 0x0f, 0x05, 0x48, 0x83, 0xc4, 0x28, 0xc3,
     ];
     payload[..prologue.len()].copy_from_slice(prologue);
     payload[0x80..0x90].copy_from_slice(b"expand 32-byte k");
     payload[0xa0..0xb0].copy_from_slice(&[
-        0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5,
-        0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+        0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab,
+        0x76,
     ]);
 
     let raw = build_synthetic_pe64(&PeFixture {
@@ -211,16 +217,41 @@ fn disassembles_x64_entrypoint_detects_crypto_and_serves_live_hex() {
     });
 
     let report = analyze_bytes("re_sample.exe", &raw, &AnalyzeOptions::default()).unwrap();
-    assert!(report.pe.entry_disasm.iter().any(|i| i.mnemonic == "endbr64"));
-    assert!(report.pe.entry_disasm.iter().any(|i| i.mnemonic == "sub" && i.operands.contains("rsp")));
-    assert!(report.pe.entry_disasm.iter().any(|i| i.mnemonic == "syscall"));
-    assert!(report.pe.entry_disasm.iter().any(|i| i.note.as_deref() == Some("PEB access")));
+    assert!(report
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "endbr64"));
+    assert!(report
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "sub" && i.operands.contains("rsp")));
+    assert!(report
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "syscall"));
+    assert!(report
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.note.as_deref() == Some("PEB access")));
 
     assert!(report.crypto_constants.iter().any(|c| c.algorithm == "AES"));
-    assert!(report.crypto_constants.iter().any(|c| c.algorithm.contains("ChaCha20")));
+    assert!(report
+        .crypto_constants
+        .iter()
+        .any(|c| c.algorithm.contains("ChaCha20")));
     assert_eq!(report.byte_histogram.bins.len(), 256);
 
-    let dis32 = disassemble_entry(&[0x60, 0x64, 0xa1, 0x30, 0x00, 0x00, 0x00, 0xc3], 0x1000, 0x0040_0000, false, 8);
+    let dis32 = disassemble_entry(
+        &[0x60, 0x64, 0xa1, 0x30, 0x00, 0x00, 0x00, 0xc3],
+        0x1000,
+        0x0040_0000,
+        false,
+        8,
+    );
     assert!(dis32.iter().any(|i| i.mnemonic == "pushad"));
 
     let uniform: Vec<u8> = (0..=255).cycle().take(4096).collect();
@@ -298,7 +329,11 @@ fn flags_packed_binary_and_computes_binary_diff() {
     let base = analyze_bytes("clean.exe", &clean_raw, &AnalyzeOptions::default()).unwrap();
     let cand = analyze_bytes("packed.exe", &packed_raw, &AnalyzeOptions::default()).unwrap();
     assert_eq!(cand.triage.verdict, "packed-or-obfuscated");
-    assert!(cand.triage.signatures.iter().any(|s| s.name == "UPX" && s.kind == "packer"));
+    assert!(cand
+        .triage
+        .signatures
+        .iter()
+        .any(|s| s.name == "UPX" && s.kind == "packer"));
 
     let diff = diff_reports(&base, &cand);
     assert!(diff.score_delta > 40);
@@ -332,7 +367,9 @@ fn local_http_gui_server_serves_index_and_analyzes_uploaded_pe() {
 
     {
         let mut client = TcpStream::connect(addr).unwrap();
-        client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
         let mut resp = String::new();
         client.read_to_string(&mut resp).unwrap();
         assert!(resp.starts_with("HTTP/1.1 200 OK"));
@@ -360,7 +397,12 @@ fn local_http_gui_server_serves_index_and_analyzes_uploaded_pe() {
 #[test]
 fn rejects_non_pe_inputs_without_panicking() {
     assert!(analyze_bytes("empty", &[], &AnalyzeOptions::default()).is_err());
-    assert!(analyze_bytes("elf", b"\x7fELF\x02\x01\x01\x00", &AnalyzeOptions::default()).is_err());
+    assert!(analyze_bytes(
+        "elf",
+        b"\x7fELF\x02\x01\x01\x00",
+        &AnalyzeOptions::default()
+    )
+    .is_err());
     let mut bogus_mz = vec![0u8; 128];
     bogus_mz[0..2].copy_from_slice(b"MZ");
     bogus_mz[0x3c..0x40].copy_from_slice(&0xffff_fff0u32.to_le_bytes());
@@ -388,19 +430,14 @@ fn analyzes_real_windows_system_binary() {
 #[test]
 fn disassembles_iat_symbols_x86_fixes_and_arm64_cfg() {
     let mut iat = BTreeMap::new();
-    iat.insert(0x0000_0001_4000_2040u64, "KERNEL32.dll!IsDebuggerPresent".to_string());
+    iat.insert(
+        0x0000_0001_4000_2040u64,
+        "KERNEL32.dll!IsDebuggerPresent".to_string(),
+    );
 
     let x64_code: &[u8] = &[
-        0x41, 0x90,
-        0x0f, 0x57, 0xc0,
-        0x66, 0x68, 0x34, 0x12,
-        0x69, 0xc0, 0x02, 0x00, 0x00, 0x00,
-        0xd1, 0xe0,
-        0xff, 0x15, 0x29, 0x10, 0x00, 0x00,
-        0x85, 0xc0,
-        0x74, 0x02,
-        0xeb, 0x01,
-        0x90,
+        0x41, 0x90, 0x0f, 0x57, 0xc0, 0x66, 0x68, 0x34, 0x12, 0x69, 0xc0, 0x02, 0x00, 0x00, 0x00,
+        0xd1, 0xe0, 0xff, 0x15, 0x29, 0x10, 0x00, 0x00, 0x85, 0xc0, 0x74, 0x02, 0xeb, 0x01, 0x90,
         0xc3,
     ];
     let insns = disassemble_entry_with_iat(x64_code, 0x1000, 0x0000_0001_4000_0000, true, 32, &iat);
@@ -410,7 +447,9 @@ fn disassembles_iat_symbols_x86_fixes_and_arm64_cfg() {
     assert_eq!(insns[2].mnemonic, "push");
     assert_eq!(insns[3].mnemonic, "imul");
     assert_eq!(insns[4].mnemonic, "shl");
-    assert!(insns.iter().any(|i| i.note.as_deref() == Some("IAT -> KERNEL32.dll!IsDebuggerPresent")));
+    assert!(insns
+        .iter()
+        .any(|i| i.note.as_deref() == Some("IAT -> KERNEL32.dll!IsDebuggerPresent")));
 
     let cfg = build_entry_cfg(&insns).expect("x64 cfg");
     assert!(cfg.blocks.len() >= 2);
@@ -436,7 +475,10 @@ fn disassembles_iat_symbols_x86_fixes_and_arm64_cfg() {
     let a64 = disassemble_arm64(&a64_bytes, 0x1000, 0x0000_0001_4000_0000, 16, &iat);
     assert_eq!(a64[0].mnemonic, "adrp");
     assert_eq!(a64[1].mnemonic, "ldr");
-    assert_eq!(a64[1].note.as_deref(), Some("IAT -> KERNEL32.dll!IsDebuggerPresent"));
+    assert_eq!(
+        a64[1].note.as_deref(),
+        Some("IAT -> KERNEL32.dll!IsDebuggerPresent")
+    );
     assert_eq!(a64[2].mnemonic, "blr");
     assert_eq!(a64[3].mnemonic, "cbz");
     assert_eq!(a64[5].mnemonic, "ret");
@@ -508,7 +550,11 @@ fn parses_clr_bsjb_metadata_and_flags_uncompressed_tables() {
     assert!(clr.has_strong_name);
     assert_eq!(clr.assembly_name.as_deref(), Some("DemoApp"));
     assert_eq!(clr.assembly_refs, vec!["mscorlib".to_string()]);
-    assert!(report.triage.findings.iter().any(|f| f.id == "dotnet-uncompressed-metadata"));
+    assert!(report
+        .triage
+        .findings
+        .iter()
+        .any(|f| f.id == "dotnet-uncompressed-metadata"));
 }
 
 #[test]
@@ -638,8 +684,16 @@ fn v24_cfg_edges_arm64_signed_loads_host_allowlist_and_disasm_endpoint() {
     let code: &[u8] = &[0x74, 0x03, 0x90, 0xeb, 0xfb, 0xc3];
     let insns = disassemble_entry(code, 0x1000, 0x0001_4000_0000, true, 16);
     let cfg = build_entry_cfg(&insns).expect("cfg");
-    assert!(cfg.edges.iter().any(|e| e.kind == "branch_taken"), "edges={:?}", cfg.edges);
-    assert!(cfg.edges.iter().any(|e| e.kind == "backedge"), "edges={:?}", cfg.edges);
+    assert!(
+        cfg.edges.iter().any(|e| e.kind == "branch_taken"),
+        "edges={:?}",
+        cfg.edges
+    );
+    assert!(
+        cfg.edges.iter().any(|e| e.kind == "backedge"),
+        "edges={:?}",
+        cfg.edges
+    );
     assert_eq!(insns[0].va_hex, "0x140001000");
 
     let mut a64_buf = Vec::new();
@@ -704,17 +758,9 @@ fn v24_cfg_edges_arm64_signed_loads_host_allowlist_and_disasm_endpoint() {
 fn v25_authentihash_overlay_evasion_new_opcodes_and_api_endpoints() {
     let mut text_code = vec![0x90u8; 0x200];
     let seq: &[u8] = &[
-        0xf3, 0xa4,
-        0xa8, 0x01,
-        0x87, 0xc3,
-        0x91,
-        0x0f, 0xba, 0xe0, 0x05,
-        0x0f, 0xbc, 0xc8,
-        0x66, 0x0f, 0x38, 0xdc, 0xc1,
-        0xf2, 0x0f, 0x38, 0xf1, 0xc1,
-        0x48, 0x8d, 0x0d, 0x60, 0x00, 0x00, 0x00,
-        0xe8, 0x10, 0x00, 0x00, 0x00,
-        0xc3,
+        0xf3, 0xa4, 0xa8, 0x01, 0x87, 0xc3, 0x91, 0x0f, 0xba, 0xe0, 0x05, 0x0f, 0xbc, 0xc8, 0x66,
+        0x0f, 0x38, 0xdc, 0xc1, 0xf2, 0x0f, 0x38, 0xf1, 0xc1, 0x48, 0x8d, 0x0d, 0x60, 0x00, 0x00,
+        0x00, 0xe8, 0x10, 0x00, 0x00, 0x00, 0xc3,
     ];
     text_code[..seq.len()].copy_from_slice(seq);
     text_code[0x40] = 0xc3;
@@ -731,18 +777,44 @@ fn v25_authentihash_overlay_evasion_new_opcodes_and_api_endpoints() {
     let rep_clean = analyze_bytes("v25_base.exe", &raw, &AnalyzeOptions::default()).unwrap();
     let ah1 = rep_clean.pe.authentihash.clone().expect("authentihash");
     assert_eq!(ah1.len(), 64);
-    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "rep movsb"));
-    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "test" && i.operands == "al, 0x1"));
-    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "xchg"));
+    assert!(rep_clean
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "rep movsb"));
+    assert!(rep_clean
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "test" && i.operands == "al, 0x1"));
+    assert!(rep_clean
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "xchg"));
     assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "bt"));
-    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "bsf"));
-    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "aesenc"));
-    assert!(rep_clean.pe.entry_disasm.iter().any(|i| i.mnemonic == "crc32"));
+    assert!(rep_clean
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "bsf"));
+    assert!(rep_clean
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "aesenc"));
+    assert!(rep_clean
+        .pe
+        .entry_disasm
+        .iter()
+        .any(|i| i.mnemonic == "crc32"));
 
     let mut raw_auth = raw.clone();
     let gap = vec![0x5au8; 600];
     let cert_off = (raw_auth.len() + gap.len()) as u32;
-    let fake_cert = vec![0x10, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x30, 0x82, 0, 0, 0, 0, 0, 0];
+    let fake_cert = vec![
+        0x10, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x30, 0x82, 0, 0, 0, 0, 0, 0,
+    ];
     raw_auth.extend_from_slice(&gap);
     raw_auth.extend_from_slice(&fake_cert);
     raw_auth.extend_from_slice(b"EOF1");
@@ -750,10 +822,17 @@ fn v25_authentihash_overlay_evasion_new_opcodes_and_api_endpoints() {
     raw_auth[dd_sec..dd_sec + 4].copy_from_slice(&cert_off.to_le_bytes());
     raw_auth[dd_sec + 4..dd_sec + 8].copy_from_slice(&(fake_cert.len() as u32).to_le_bytes());
     let rep_evade = analyze_bytes("evade.exe", &raw_auth, &AnalyzeOptions::default()).unwrap();
-    assert_eq!(rep_evade.pe.overlay.as_ref().unwrap().location, "pre-authenticode+eof");
+    assert_eq!(
+        rep_evade.pe.overlay.as_ref().unwrap().location,
+        "pre-authenticode+eof"
+    );
     assert_eq!(rep_evade.pe.overlay.as_ref().unwrap().eof_size, Some(4));
     assert!(
-        rep_evade.triage.findings.iter().any(|f| f.id == "pre-authenticode-overlay"),
+        rep_evade
+            .triage
+            .findings
+            .iter()
+            .any(|f| f.id == "pre-authenticode-overlay"),
         "pre-authenticode+eof must not evade pre-authenticode-overlay finding"
     );
 
@@ -803,7 +882,9 @@ fn v25_authentihash_overlay_evasion_new_opcodes_and_api_endpoints() {
 
     {
         let mut c = TcpStream::connect(addr).unwrap();
-        let req = format!("GET /api/functions?sha={sha_base}&q=Entry HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let req = format!(
+            "GET /api/functions?sha={sha_base}&q=Entry HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        );
         c.write_all(req.as_bytes()).unwrap();
         let mut resp = String::new();
         c.read_to_string(&mut resp).unwrap();
@@ -812,7 +893,8 @@ fn v25_authentihash_overlay_evasion_new_opcodes_and_api_endpoints() {
     }
     {
         let mut c = TcpStream::connect(addr).unwrap();
-        let req = format!("GET /api/xrefs?sha={sha_base}&rva=0x1034 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let req =
+            format!("GET /api/xrefs?sha={sha_base}&rva=0x1034 HTTP/1.1\r\nHost: localhost\r\n\r\n");
         c.write_all(req.as_bytes()).unwrap();
         let mut resp = String::new();
         c.read_to_string(&mut resp).unwrap();
@@ -821,7 +903,9 @@ fn v25_authentihash_overlay_evasion_new_opcodes_and_api_endpoints() {
     }
     {
         let mut c = TcpStream::connect(addr).unwrap();
-        let req = format!("GET /api/diff?base={sha_base}&cand={sha_cand} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let req = format!(
+            "GET /api/diff?base={sha_base}&cand={sha_cand} HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        );
         c.write_all(req.as_bytes()).unwrap();
         let mut resp = String::new();
         c.read_to_string(&mut resp).unwrap();
@@ -831,4 +915,241 @@ fn v25_authentihash_overlay_evasion_new_opcodes_and_api_endpoints() {
     }
 
     handle.join().unwrap();
+}
+
+#[test]
+fn v26_iced_avx2_recursive_cfg_elf_macho_pdb_and_mcp() {
+    use pe_lens::disasm::disassemble_recursive_cfg;
+    use pe_lens::elf::parse_elf;
+    use pe_lens::macho::parse_macho;
+    use pe_lens::mcp::handle_rpc_request;
+    use pe_lens::pdb::parse_pdb_bytes;
+    use pe_lens::{inspect_any_bytes, BinaryReport};
+
+    let avx_bmi_code: &[u8] = &[
+        0xf3, 0x0f, 0x1e, 0xfa, 0xc5, 0xf5, 0xef, 0xc2, 0xc4, 0xe3, 0xfb, 0xf0, 0xc1, 0x07, 0x48,
+        0x8d, 0x05, 0x10, 0x00, 0x00, 0x00, 0xff, 0x24, 0xc8, 0xc3,
+    ];
+    let empty = BTreeMap::new();
+    let (insns, cfg, jts) = disassemble_recursive_cfg(
+        avx_bmi_code,
+        0x1000,
+        0x1_4000_0000,
+        0,
+        true,
+        32,
+        &empty,
+        &empty,
+    );
+    assert!(
+        insns.iter().any(|i| i.mnemonic == "endbr64"),
+        "insns={insns:?}"
+    );
+    assert!(
+        insns.iter().any(|i| i.mnemonic == "vpxor"),
+        "insns={insns:?}"
+    );
+    assert!(
+        insns.iter().any(|i| i.mnemonic == "rorx"),
+        "insns={insns:?}"
+    );
+    assert!(cfg.is_some());
+    assert_eq!(jts.len(), 1);
+    assert_eq!(jts[0].kind, "indexed-mem-jump-table");
+
+    let mut elf = vec![0u8; 0x300];
+    elf[0..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[6] = 1;
+    elf[16..18].copy_from_slice(&3u16.to_le_bytes());
+    elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+    elf[24..32].copy_from_slice(&0x1000u64.to_le_bytes());
+    elf[32..40].copy_from_slice(&64u64.to_le_bytes());
+    elf[40..48].copy_from_slice(&0x180u64.to_le_bytes());
+    elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+    elf[56..58].copy_from_slice(&3u16.to_le_bytes());
+    elf[58..60].copy_from_slice(&64u16.to_le_bytes());
+    elf[60..62].copy_from_slice(&3u16.to_le_bytes());
+    elf[62..64].copy_from_slice(&1u16.to_le_bytes());
+
+    let ph0 = 64;
+    elf[ph0..ph0 + 4].copy_from_slice(&1u32.to_le_bytes());
+    elf[ph0 + 4..ph0 + 8].copy_from_slice(&5u32.to_le_bytes());
+    elf[ph0 + 8..ph0 + 16].copy_from_slice(&0x240u64.to_le_bytes());
+    elf[ph0 + 16..ph0 + 24].copy_from_slice(&0x1000u64.to_le_bytes());
+    elf[ph0 + 32..ph0 + 40].copy_from_slice(&0x40u64.to_le_bytes());
+    elf[ph0 + 40..ph0 + 48].copy_from_slice(&0x40u64.to_le_bytes());
+
+    let ph1 = 64 + 56;
+    elf[ph1..ph1 + 4].copy_from_slice(&0x6474_e551u32.to_le_bytes());
+    elf[ph1 + 4..ph1 + 8].copy_from_slice(&6u32.to_le_bytes());
+
+    let ph2 = 64 + 112;
+    elf[ph2..ph2 + 4].copy_from_slice(&0x6474_e552u32.to_le_bytes());
+    elf[ph2 + 4..ph2 + 8].copy_from_slice(&4u32.to_le_bytes());
+
+    elf[0x240..0x244].copy_from_slice(&[0x31, 0xc0, 0xc3, 0x90]);
+    elf[0x280..0x291].copy_from_slice(b"\0.shstrtab\0.text\0");
+
+    let sh1 = 0x180 + 64;
+    elf[sh1..sh1 + 4].copy_from_slice(&1u32.to_le_bytes());
+    elf[sh1 + 4..sh1 + 8].copy_from_slice(&3u32.to_le_bytes());
+    elf[sh1 + 24..sh1 + 32].copy_from_slice(&0x280u64.to_le_bytes());
+    elf[sh1 + 32..sh1 + 40].copy_from_slice(&17u64.to_le_bytes());
+
+    let sh2 = 0x180 + 128;
+    elf[sh2..sh2 + 4].copy_from_slice(&11u32.to_le_bytes());
+    elf[sh2 + 4..sh2 + 8].copy_from_slice(&1u32.to_le_bytes());
+    elf[sh2 + 8..sh2 + 16].copy_from_slice(&6u64.to_le_bytes());
+    elf[sh2 + 16..sh2 + 24].copy_from_slice(&0x1000u64.to_le_bytes());
+    elf[sh2 + 24..sh2 + 32].copy_from_slice(&0x240u64.to_le_bytes());
+    elf[sh2 + 32..sh2 + 40].copy_from_slice(&0x40u64.to_le_bytes());
+
+    let elf_rep = parse_elf("demo.elf", &elf, 5).expect("parse_elf");
+    assert_eq!(elf_rep.format, "ELF64");
+    assert_eq!(elf_rep.machine, "x86_64");
+    assert!(elf_rep.mitigations.nx);
+    assert_eq!(elf_rep.mitigations.relro, "partial");
+    assert!(elf_rep.entry_disasm.iter().any(|i| i.mnemonic == "xor"));
+    assert!(matches!(
+        inspect_any_bytes("demo.elf", &elf, &AnalyzeOptions::default()).unwrap(),
+        BinaryReport::Elf(_)
+    ));
+
+    let mut macho = vec![0u8; 0x200];
+    macho[0..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+    macho[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes());
+    macho[12..16].copy_from_slice(&2u32.to_le_bytes());
+    macho[16..20].copy_from_slice(&2u32.to_le_bytes());
+    macho[20..24].copy_from_slice(&(72u32 + 24u32).to_le_bytes());
+    macho[24..28].copy_from_slice(&0x0120_0000u32.to_le_bytes());
+
+    let lc0 = 32;
+    macho[lc0..lc0 + 4].copy_from_slice(&0x19u32.to_le_bytes());
+    macho[lc0 + 4..lc0 + 8].copy_from_slice(&72u32.to_le_bytes());
+    macho[lc0 + 8..lc0 + 14].copy_from_slice(b"__TEXT");
+    macho[lc0 + 24..lc0 + 32].copy_from_slice(&0x1_0000_0000u64.to_le_bytes());
+    macho[lc0 + 32..lc0 + 40].copy_from_slice(&0x4000u64.to_le_bytes());
+    macho[lc0 + 60..lc0 + 64].copy_from_slice(&5u32.to_le_bytes());
+
+    let lc1 = lc0 + 72;
+    macho[lc1..lc1 + 4].copy_from_slice(&0x8000_0028u32.to_le_bytes());
+    macho[lc1 + 4..lc1 + 8].copy_from_slice(&24u32.to_le_bytes());
+    macho[lc1 + 8..lc1 + 16].copy_from_slice(&0x100u64.to_le_bytes());
+    macho[0x100..0x104].copy_from_slice(&0xd65f_03c0u32.to_le_bytes());
+
+    let m_rep = parse_macho("demo.macho", &macho, 5).expect("parse_macho");
+    assert_eq!(m_rep.cpu, "arm64");
+    assert!(m_rep.mitigations.pie);
+    assert!(m_rep.mitigations.nx_heap);
+    assert!(m_rep.entry_disasm.iter().any(|i| i.mnemonic == "ret"));
+
+    let bs = 512usize;
+    let mut pdb = vec![0u8; bs * 6];
+    pdb[0..32].copy_from_slice(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
+    pdb[32..36].copy_from_slice(&(bs as u32).to_le_bytes());
+    pdb[40..44].copy_from_slice(&6u32.to_le_bytes());
+    pdb[44..48].copy_from_slice(&36u32.to_le_bytes());
+    pdb[52..56].copy_from_slice(&1u32.to_le_bytes());
+
+    pdb[bs..bs + 4].copy_from_slice(&2u32.to_le_bytes());
+
+    let dir = bs * 2;
+    pdb[dir..dir + 4].copy_from_slice(&5u32.to_le_bytes());
+    pdb[dir + 4..dir + 8].copy_from_slice(&0u32.to_le_bytes());
+    pdb[dir + 8..dir + 12].copy_from_slice(&0u32.to_le_bytes());
+    pdb[dir + 12..dir + 16].copy_from_slice(&0u32.to_le_bytes());
+    pdb[dir + 16..dir + 20].copy_from_slice(&64u32.to_le_bytes());
+    pdb[dir + 20..dir + 24].copy_from_slice(&32u32.to_le_bytes());
+    pdb[dir + 24..dir + 28].copy_from_slice(&3u32.to_le_bytes());
+    pdb[dir + 28..dir + 32].copy_from_slice(&4u32.to_le_bytes());
+
+    let dbi = bs * 3;
+    pdb[dbi + 20..dbi + 22].copy_from_slice(&4u16.to_le_bytes());
+
+    let syms = bs * 4;
+    let name = b"KiwiVerifyLicense\0";
+    let rec_len = (12 + name.len()) as u16;
+    pdb[syms..syms + 2].copy_from_slice(&rec_len.to_le_bytes());
+    pdb[syms + 2..syms + 4].copy_from_slice(&0x110eu16.to_le_bytes());
+    pdb[syms + 8..syms + 12].copy_from_slice(&0x40u32.to_le_bytes());
+    pdb[syms + 12..syms + 14].copy_from_slice(&1u16.to_le_bytes());
+    pdb[syms + 14..syms + 14 + name.len()].copy_from_slice(name);
+
+    let parsed_pdb = parse_pdb_bytes(&pdb, &[0x1000]).expect("parse_pdb_bytes");
+    assert_eq!(
+        parsed_pdb.rva_to_name.get(&0x1040).map(String::as_str),
+        Some("KiwiVerifyLicense")
+    );
+
+    let init_resp = handle_rpc_request(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {}
+    }))
+    .unwrap();
+    assert_eq!(init_resp["result"]["serverInfo"]["name"], "pe-lens");
+
+    let list_resp = handle_rpc_request(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": {}
+    }))
+    .unwrap();
+    assert_eq!(list_resp["result"]["tools"].as_array().unwrap().len(), 5);
+
+    let tmp_pe = std::env::temp_dir().join("pe_lens_v26_mcp_test.exe");
+    let raw_pe = build_synthetic_pe64(&PeFixture {
+        sec_name: *b".text\0\0\0",
+        sec_chars: 0x6000_0020,
+        sec_payload: vec![0x90, 0x31, 0xc0, 0xc3, 0x90, 0x90],
+        with_rich: true,
+        with_tls: false,
+        with_imports: true,
+        overlay: Vec::new(),
+    });
+    std::fs::write(&tmp_pe, &raw_pe).unwrap();
+    let search_resp = handle_rpc_request(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+            "name": "search_bytes",
+            "arguments": {
+                "path": tmp_pe.display().to_string(),
+                "pattern": "4d 5a ?? 00"
+            }
+        }
+    }))
+    .unwrap();
+    assert!(
+        search_resp["result"]["structuredContent"]["total_hits"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+
+    let dis_resp = handle_rpc_request(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+            "name": "disassemble_function",
+            "arguments": {
+                "path": tmp_pe.display().to_string(),
+                "max_insns": 16
+            }
+        }
+    }))
+    .unwrap();
+    assert!(
+        dis_resp["result"]["structuredContent"]["insn_count"]
+            .as_u64()
+            .unwrap()
+            >= 3
+    );
+    let _ = std::fs::remove_file(&tmp_pe);
 }

@@ -167,7 +167,11 @@ pub fn format_text_extended(
     }
 
     if show_disasm && !pe.entry_disasm.is_empty() {
-        let _ = writeln!(out, "\nEntryPoint Disassembly ({} instructions)", pe.entry_disasm.len());
+        let _ = writeln!(
+            out,
+            "\nEntryPoint Disassembly ({} instructions)",
+            pe.entry_disasm.len()
+        );
         for insn in &pe.entry_disasm {
             let note = insn
                 .note
@@ -252,7 +256,11 @@ pub fn format_text_extended(
 
 pub fn format_diff_text(diff: &BinaryDiff) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "pe-lens diff // {} -> {}", diff.baseline, diff.candidate);
+    let _ = writeln!(
+        out,
+        "pe-lens diff // {} -> {}",
+        diff.baseline, diff.candidate
+    );
     let _ = writeln!(
         out,
         "size_delta={:+}B  score_delta={:+} ({} -> {})  imphash_changed={}  authentihash_changed={}  rich_changed={}",
@@ -294,10 +302,18 @@ pub fn format_diff_text(diff: &BinaryDiff) -> String {
         }
     }
     if !diff.added_capabilities.is_empty() {
-        let _ = writeln!(out, "\nAdded Capabilities: {}", diff.added_capabilities.join(", "));
+        let _ = writeln!(
+            out,
+            "\nAdded Capabilities: {}",
+            diff.added_capabilities.join(", ")
+        );
     }
     if !diff.removed_capabilities.is_empty() {
-        let _ = writeln!(out, "Removed Capabilities: {}", diff.removed_capabilities.join(", "));
+        let _ = writeln!(
+            out,
+            "Removed Capabilities: {}",
+            diff.removed_capabilities.join(", ")
+        );
     }
     let _ = writeln!(
         out,
@@ -309,5 +325,9 @@ pub fn format_diff_text(diff: &BinaryDiff) -> String {
 }
 
 fn yes_no(v: bool) -> &'static str {
-    if v { "on" } else { "off" }
+    if v {
+        "on"
+    } else {
+        "off"
+    }
 }

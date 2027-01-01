@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./logo.svg" width="80" height="80" alt="pe-lens logo" />
   <h1>pe-lens</h1>
-  <p><strong>Memory-safe PE32+ binary inspector and local desktop workbench in Rust</strong></p>
+  <p><strong>Memory-safe PE, ELF, and Mach-O binary inspector, MCP server, and local workbench in Rust</strong></p>
   <p>
     <a href="https://github.com/Kxwie-Studios/pe-lens/releases/latest"><img src="https://img.shields.io/github/v/release/Kxwie-Studios/pe-lens?style=flat-square" alt="Release" /></a>
     <a href="https://github.com/Kxwie-Studios/pe-lens/actions"><img src="https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/pe-lens/ci.yml?branch=main&style=flat-square" alt="CI" /></a>
@@ -9,7 +9,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square" alt="License: MIT" /></a>
   </p>
   <p>
-    Standalone desktop workbench, CLI, offline HTML reporter, and Rust crate (<code>#![forbid(unsafe_code)]</code>) for inspecting Windows PE32 and PE32+ binaries. Drop any <code>.exe</code>, <code>.dll</code>, or <code>.sys</code> into the window for function-bounded x86/x64/ARM64 disassembly, CFG graphs, code xrefs, .NET CLR metadata, wildcard byte search, binary diffing, and YARA rules.
+    Standalone desktop workbench, CLI, stdio MCP server, offline HTML reporter, and Rust crate (<code>#![forbid(unsafe_code)]</code>) for inspecting Windows PE32/PE32+, Linux ELF32/ELF64, and macOS Mach-O/Universal binaries. Powered by <code>iced-x86</code> for full x86/x64 disassembly (including AVX2/AVX-512, VEX/EVEX, AES-NI, SHA-NI) alongside ARM64 disassembly, recursive-descent CFG with jump-table detection, local MSF 7.00 PDB symbol loading, .NET CLR metadata, wildcard byte search, binary diffing, and YARA export.
   </p>
   <p>
     <a href="https://github.com/Kxwie-Studios/pe-lens/releases/latest">Releases</a> ·
@@ -21,8 +21,9 @@
 ## What it does
 
 - **Local desktop workbench (`pe-lens` / `pe-lens ui`)**: Launches a standalone app window on `127.0.0.1` protected by a per-session CSRF token, loopback `Host` allowlist, and `X-Frame-Options: DENY` / CSP headers. Includes a searchable left rail for Functions (full paginated `/api/functions`), Sections, Imports, and Strings; a main viewport for Disasm & CFG, Capabilities flow graph, Sliding-Window Entropy Curve & byte histogram (`χ²`), PE Internals, YARA export, and Binary Diff (`/api/diff`); plus a collapsible bottom dock for paged Hex (`/api/hex`), wildcard Search (`/api/search`), and live Code Xrefs (`/api/xrefs`).
-- **Pure-Rust x86/x64/ARM64 disassembler, CFG & xrefs**: Decodes EntryPoint and `.pdata`/Export/TLS functions clamped to `.pdata` bounds with inline IAT (`DLL!Func`), data-section string, crypto constant, and function-name annotations. Covers everyday x64/SSE2/bit-test/AES-NI/CRC32 and Windows ARM64 PAC/BTI/literal/shifted-register ops, builds clickable basic-block CFGs, and scans executable sections for cross-references to any RVA.
-- **PE32/PE32+ & `.NET` CLR parser**: Reads DOS/COFF/Optional headers, COFF `/N` long section names, Optional Header CheckSum, Authentihash (SHA-256), UTC timestamps (`REPRO`-aware), all 16 Data Directories, exploit mitigations (`ASLR`, `HIGH_ENTROPY_VA`, `DEP`, `CFG`, `CET`, `GS`, `FORCE_INTEGRITY`, `NO_SEH`), `LoadConfig`, standard & delay-load imports, full/forwarded exports, base relocations, TLS callbacks, `RSDS` PDB path/GUID/age, `.NET` `BSJB` metadata (`#~`/`#-`, `Assembly`, `AssemblyRef`, `TypeDef`/`MethodDef`), Authenticode signer CN hints, `VS_VERSION_INFO`/`RT_MANIFEST` resources, and both pre-Authenticode and EOF overlays.
+- **Full x86/x64 (`iced-x86`) and ARM64 disassembler, recursive CFG & PDB symbols**: Uses `iced-x86` for complete x86/x64 instruction decoding (SSE/AVX2/AVX-512, VEX/EVEX, AES-NI, SHA-NI, `SYSCALL`, `RDTSC`, `CPUID`) plus an ARM64 decoder. Runs recursive-descent CFG construction with switch jump-table recovery, auto-loads matching sibling `.pdb` files (MSF 7.00 DBI public and procedure symbols in pure safe Rust), and annotates IAT (`DLL!Func`), data-section strings, crypto constants, and code cross-references.
+- **PE32/PE32+, ELF32/ELF64, Mach-O/Universal & `.NET` CLR parsers**: Parses Windows PE headers, all 16 Data Directories, Authentihash (SHA-256), exploit mitigations (`ASLR`, `HIGH_ENTROPY_VA`, `DEP`, `CFG`, `CET`, `GS`, `FORCE_INTEGRITY`, `NO_SEH`), `LoadConfig`, imports, exports, relocations, TLS callbacks, `RSDS` PDB metadata, `.NET` `BSJB` tables, Authenticode signer hints, resources, and overlays. Automatically detects and inspects Linux ELF32/ELF64 (segments, sections, `DT_NEEDED`, symbols, `PIE`/`NX`/`RELRO`/`Canary`/`Fortify`) and macOS Mach-O 64 / Universal Fat binaries (`LC_SEGMENT_64`, `LC_LOAD_DYLIB`, `LC_MAIN`, `LC_SYMTAB`, `LC_UUID`, `LC_CODE_SIGNATURE`).
+- **Stdio MCP server (`pe-lens mcp`)**: Exposes `analyze_binary`, `disassemble_function`, `get_xrefs`, `search_bytes`, and `diff_binaries` over JSON-RPC 2.0 stdio so AI coding and reversing agents can inspect PE, ELF, and Mach-O targets directly.
 - **Signatures, crypto scanner & binary diffing**: Rol32-verifies MSVC Rich headers (through VS2022/14.40), computes Mandiant `imphash` (with `ws2_32`/`wsock32`/`oleaut32` ordinal mapping), scans for AES/SHA/BLAKE3/ChaCha20/MD5/Blowfish/CRC32 tables, flags packers/runtimes/compilers (`UPX`, `VMProtect`, `Themida`, `Enigma`, `ASPack`, `MPRESS`, `Kiwi Pack`, `Kiwi Shield`, `.NET`, `ConfuserEx`, `Rust`, `Go`, `Nim`, `Zig`, `PyInstaller`, `AutoIt`, `NSIS`, `Inno Setup`, `MSVC`, `Clang / LLVM`, `MinGW`), and diffs two PEs down to mitigations, EntryPoint disassembly, and section byte hunks.
 
 ## Usage
@@ -44,22 +45,24 @@ pe-lens ui --browser
 pe-lens path/to/binary.exe --html report.html
 ```
 
-### CLI, disassembly, YARA & diffing
+### CLI, MCP server, disassembly, YARA & diffing
 
 ```bash
 pe-lens path/to/binary.exe --graph --disasm
+pe-lens path/to/linux_elf --json > elf.json
+pe-lens path/to/macos_bin --json > macho.json
 pe-lens path/to/binary.exe --yara > rule.yar
 pe-lens path/to/binary.exe --imports --strings
-pe-lens path/to/binary.exe --json > report.json
 pe-lens diff baseline.exe protected.exe
 pe-lens batch path/to/samples --recursive --json
+pe-lens mcp
 ```
 
 ### Library
 
 ```toml
 [dependencies]
-pe-lens = { git = "https://github.com/Kxwie-Studios/pe-lens.git", tag = "v2.5.0" }
+pe-lens = { git = "https://github.com/Kxwie-Studios/pe-lens.git", tag = "v2.6.0" }
 ```
 
 ```rust

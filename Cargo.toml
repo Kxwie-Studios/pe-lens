@@ -1,10 +1,10 @@
 [package]
 name = "pe-lens"
-version = "2.5.0"
+version = "2.6.0"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"
-description = "PE32+ binary & reverse-engineering workstation in Rust with interactive web GUI, EntryPoint disassembly, crypto constant scanning, entropy/chi-square analysis, resources/manifest parsing, YARA generation, and binary diffing."
+description = "PE32+/ELF/Mach-O binary & reverse-engineering workstation in Rust with iced-x86 + ARM64 disassembly, local PDB symbols, stdio MCP server, interactive web GUI, crypto constant scanning, YARA generation, and binary diffing."
 repository = "https://github.com/Kxwie-Studios/pe-lens"
 
 [[bin]]
@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 blake3 = "1.5"
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"

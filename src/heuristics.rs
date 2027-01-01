@@ -60,9 +60,34 @@ pub struct Finding {
 }
 
 const STANDARD_SECTIONS: &[&str] = &[
-    ".text", ".rdata", ".data", ".pdata", ".xdata", ".rsrc", ".reloc", ".idata", ".edata", ".tls",
-    ".bss", ".CRT", ".debug", ".00cfg", ".didat", ".didata", ".mrdata", ".gfids", ".giats",
-    ".gljmp", ".eh_frame", ".sdata", ".srdata", ".arch", ".rodata", "fothk", "_RDATA", "PAGE",
+    ".text",
+    ".rdata",
+    ".data",
+    ".pdata",
+    ".xdata",
+    ".rsrc",
+    ".reloc",
+    ".idata",
+    ".edata",
+    ".tls",
+    ".bss",
+    ".CRT",
+    ".debug",
+    ".00cfg",
+    ".didat",
+    ".didata",
+    ".mrdata",
+    ".gfids",
+    ".giats",
+    ".gljmp",
+    ".eh_frame",
+    ".sdata",
+    ".srdata",
+    ".arch",
+    ".rodata",
+    "fothk",
+    "_RDATA",
+    "PAGE",
     "INIT",
 ];
 
@@ -155,7 +180,10 @@ pub fn evaluate_triage_with_crypto(
             });
         }
 
-        if !STANDARD_SECTIONS.iter().any(|&std_name| std_name == sec.name) {
+        if !STANDARD_SECTIONS
+            .iter()
+            .any(|&std_name| std_name == sec.name)
+        {
             score += 5;
             findings.push(Finding {
                 severity: "low".into(),
@@ -498,7 +526,10 @@ pub fn evaluate_triage_with_crypto(
 
 fn xor_marker(encoded: &[u8], key: u8) -> Vec<u8> {
     let k = std::hint::black_box(key);
-    encoded.iter().map(|&b| std::hint::black_box(b) ^ k).collect()
+    encoded
+        .iter()
+        .map(|&b| std::hint::black_box(b) ^ k)
+        .collect()
 }
 
 fn overlay_slice<'a>(pe: &PeInfo, raw: &'a [u8]) -> &'a [u8] {
@@ -530,8 +561,16 @@ fn rsrc_slice<'a>(pe: &PeInfo, raw: &'a [u8]) -> &'a [u8] {
 
 fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
     let mut out = Vec::new();
-    let sec_names: Vec<String> = pe.sections.iter().map(|s| s.name.to_ascii_lowercase()).collect();
-    let has_sec = |needle: &str| sec_names.iter().any(|s| s == needle || s.starts_with(needle));
+    let sec_names: Vec<String> = pe
+        .sections
+        .iter()
+        .map(|s| s.name.to_ascii_lowercase())
+        .collect();
+    let has_sec = |needle: &str| {
+        sec_names
+            .iter()
+            .any(|s| s == needle || s.starts_with(needle))
+    };
 
     if has_sec("upx") || has_sec(".upx") {
         out.push(SignatureMatch {
@@ -591,8 +630,16 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
     }
 
     let kws2_magic = xor_marker(&[0x11, 0x0d, 0x09, 0x68], 0x5a);
-    let kiwi_shield_tag = xor_marker(&[0x31, 0x33, 0x2d, 0x33, 0x77, 0x29, 0x32, 0x33, 0x3f, 0x36, 0x3e], 0x5a);
-    if has_sec(".kwsec") || contains_bytes(tail_slice(raw, 4096), &kws2_magic) || contains_bytes(tail_slice(raw, 4096), &kiwi_shield_tag) {
+    let kiwi_shield_tag = xor_marker(
+        &[
+            0x31, 0x33, 0x2d, 0x33, 0x77, 0x29, 0x32, 0x33, 0x3f, 0x36, 0x3e,
+        ],
+        0x5a,
+    );
+    if has_sec(".kwsec")
+        || contains_bytes(tail_slice(raw, 4096), &kws2_magic)
+        || contains_bytes(tail_slice(raw, 4096), &kiwi_shield_tag)
+    {
         out.push(SignatureMatch {
             name: "Kiwi Shield".into(),
             kind: "protector".into(),
@@ -606,8 +653,17 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
             kind: "runtime".into(),
             evidence: "Non-zero CLR Runtime Header directory".into(),
         });
-        let confuser_tag = xor_marker(&[0x19, 0x35, 0x34, 0x3c, 0x2f, 0x29, 0x3f, 0x28, 0x1f, 0x22], 0x5a);
-        let confused_attr = xor_marker(&[0x19, 0x35, 0x34, 0x3c, 0x2f, 0x29, 0x3f, 0x3e, 0x18, 0x23, 0x1b, 0x2e, 0x2e, 0x28, 0x33, 0x38, 0x2f, 0x2e, 0x3f], 0x5a);
+        let confuser_tag = xor_marker(
+            &[0x19, 0x35, 0x34, 0x3c, 0x2f, 0x29, 0x3f, 0x28, 0x1f, 0x22],
+            0x5a,
+        );
+        let confused_attr = xor_marker(
+            &[
+                0x19, 0x35, 0x34, 0x3c, 0x2f, 0x29, 0x3f, 0x3e, 0x18, 0x23, 0x1b, 0x2e, 0x2e, 0x28,
+                0x33, 0x38, 0x2f, 0x2e, 0x3f,
+            ],
+            0x5a,
+        );
         if contains_bytes(raw, &confuser_tag) || contains_bytes(raw, &confused_attr) {
             out.push(SignatureMatch {
                 name: "ConfuserEx".into(),
@@ -617,7 +673,12 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
         }
     }
 
-    let go_build_id = xor_marker(&[0x1d, 0x35, 0x7a, 0x38, 0x2f, 0x33, 0x36, 0x3e, 0x7a, 0x13, 0x1e, 0x60], 0x5a);
+    let go_build_id = xor_marker(
+        &[
+            0x1d, 0x35, 0x7a, 0x38, 0x2f, 0x33, 0x36, 0x3e, 0x7a, 0x13, 0x1e, 0x60,
+        ],
+        0x5a,
+    );
     if has_sec(".gopclntab") || contains_bytes(raw, &go_build_id) {
         out.push(SignatureMatch {
             name: "Go".into(),
@@ -626,15 +687,30 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
         });
     }
 
-    let rust_eh = xor_marker(&[0x28, 0x2f, 0x29, 0x2e, 0x05, 0x3f, 0x32, 0x05, 0x2a, 0x3f, 0x28, 0x29, 0x35, 0x34, 0x3b, 0x36, 0x33, 0x2e, 0x23], 0x5a);
-    let rust_panic = xor_marker(&[0x39, 0x3b, 0x28, 0x3d, 0x35, 0x75, 0x28, 0x3f, 0x3d, 0x33, 0x29, 0x2e, 0x28, 0x23, 0x75, 0x29, 0x28, 0x39], 0x5a);
+    let rust_eh = xor_marker(
+        &[
+            0x28, 0x2f, 0x29, 0x2e, 0x05, 0x3f, 0x32, 0x05, 0x2a, 0x3f, 0x28, 0x29, 0x35, 0x34,
+            0x3b, 0x36, 0x33, 0x2e, 0x23,
+        ],
+        0x5a,
+    );
+    let rust_panic = xor_marker(
+        &[
+            0x39, 0x3b, 0x28, 0x3d, 0x35, 0x75, 0x28, 0x3f, 0x3d, 0x33, 0x29, 0x2e, 0x28, 0x23,
+            0x75, 0x29, 0x28, 0x39,
+        ],
+        0x5a,
+    );
     let rust_win = xor_marker(&[0x06, 0x28, 0x2f, 0x29, 0x2e, 0x39, 0x06], 0x5a);
     let rust_unix = xor_marker(&[0x75, 0x28, 0x2f, 0x29, 0x2e, 0x39, 0x75], 0x5a);
     if contains_bytes(raw, &rust_eh)
         || contains_bytes(raw, &rust_panic)
         || contains_bytes(raw, &rust_win)
         || contains_bytes(raw, &rust_unix)
-        || pe.pdb_path.as_deref().is_some_and(|p| p.contains("\\target\\"))
+        || pe
+            .pdb_path
+            .as_deref()
+            .is_some_and(|p| p.contains("\\target\\"))
     {
         out.push(SignatureMatch {
             name: "Rust".into(),
@@ -643,7 +719,13 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
         });
     }
 
-    let nim_tag = xor_marker(&[0x34, 0x33, 0x37, 0x05, 0x2a, 0x28, 0x35, 0x3d, 0x28, 0x3b, 0x37, 0x05, 0x28, 0x3f, 0x29, 0x2f, 0x36, 0x2e], 0x5a);
+    let nim_tag = xor_marker(
+        &[
+            0x34, 0x33, 0x37, 0x05, 0x2a, 0x28, 0x35, 0x3d, 0x28, 0x3b, 0x37, 0x05, 0x28, 0x3f,
+            0x29, 0x2f, 0x36, 0x2e,
+        ],
+        0x5a,
+    );
     if contains_bytes(raw, &nim_tag) {
         out.push(SignatureMatch {
             name: "Nim".into(),
@@ -652,7 +734,13 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
         });
     }
 
-    let zig_tag = xor_marker(&[0x05, 0x05, 0x20, 0x33, 0x3d, 0x05, 0x2a, 0x28, 0x35, 0x38, 0x3f, 0x05, 0x29, 0x2e, 0x3b, 0x39, 0x31], 0x5a);
+    let zig_tag = xor_marker(
+        &[
+            0x05, 0x05, 0x20, 0x33, 0x3d, 0x05, 0x2a, 0x28, 0x35, 0x38, 0x3f, 0x05, 0x29, 0x2e,
+            0x3b, 0x39, 0x31,
+        ],
+        0x5a,
+    );
     if contains_bytes(raw, &zig_tag) {
         out.push(SignatureMatch {
             name: "Zig".into(),
@@ -668,8 +756,9 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
     let mei_cookie = xor_marker(&[0x17, 0x1f, 0x13, 0x56, 0x51, 0x50, 0x51, 0x54], 0x5a);
     let pyi_manifest = xor_marker(
         &[
-            0x2a, 0x23, 0x33, 0x77, 0x2d, 0x33, 0x34, 0x3e, 0x35, 0x2d, 0x29, 0x77,
-            0x37, 0x3b, 0x34, 0x33, 0x3c, 0x3f, 0x29, 0x2e, 0x77, 0x3c, 0x33, 0x36, 0x3f, 0x34, 0x3b, 0x37, 0x3f,
+            0x2a, 0x23, 0x33, 0x77, 0x2d, 0x33, 0x34, 0x3e, 0x35, 0x2d, 0x29, 0x77, 0x37, 0x3b,
+            0x34, 0x33, 0x3c, 0x3f, 0x29, 0x2e, 0x77, 0x3c, 0x33, 0x36, 0x3f, 0x34, 0x3b, 0x37,
+            0x3f,
         ],
         0x5a,
     );
@@ -684,17 +773,32 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
         });
     }
 
-    let nsis_magic = xor_marker(&[0xb5, 0xe4, 0xf7, 0x84, 0x14, 0x2f, 0x36, 0x36, 0x29, 0x35, 0x3c, 0x2e, 0x13, 0x34, 0x29, 0x2e], 0x5a);
-    let nsis_str = xor_marker(&[0x14, 0x2f, 0x36, 0x36, 0x29, 0x35, 0x3c, 0x2e, 0x13, 0x34, 0x29, 0x2e], 0x5a);
+    let nsis_magic = xor_marker(
+        &[
+            0xb5, 0xe4, 0xf7, 0x84, 0x14, 0x2f, 0x36, 0x36, 0x29, 0x35, 0x3c, 0x2e, 0x13, 0x34,
+            0x29, 0x2e,
+        ],
+        0x5a,
+    );
+    let nsis_str = xor_marker(
+        &[
+            0x14, 0x2f, 0x36, 0x36, 0x29, 0x35, 0x3c, 0x2e, 0x13, 0x34, 0x29, 0x2e,
+        ],
+        0x5a,
+    );
     let inno_str = xor_marker(
         &[
-            0x13, 0x34, 0x34, 0x35, 0x7a, 0x09, 0x3f, 0x2e, 0x2f, 0x2a, 0x7a,
-            0x09, 0x3f, 0x2e, 0x2f, 0x2a, 0x7a, 0x1e, 0x3b, 0x2e, 0x3b,
+            0x13, 0x34, 0x34, 0x35, 0x7a, 0x09, 0x3f, 0x2e, 0x2f, 0x2a, 0x7a, 0x09, 0x3f, 0x2e,
+            0x2f, 0x2a, 0x7a, 0x1e, 0x3b, 0x2e, 0x3b,
         ],
         0x5a,
     );
     let autoit_magic = xor_marker(&[0x1b, 0x0f, 0x69, 0x7b, 0x1f, 0x1b, 0x6a, 0x6c], 0x5a);
-    if has_sec(".ndata") || contains_bytes(ov, &nsis_str) || contains_bytes(ov, &nsis_magic) || contains_bytes(tail, &nsis_magic) {
+    if has_sec(".ndata")
+        || contains_bytes(ov, &nsis_str)
+        || contains_bytes(ov, &nsis_magic)
+        || contains_bytes(tail, &nsis_magic)
+    {
         out.push(SignatureMatch {
             name: "NSIS Installer".into(),
             kind: "installer".into(),
@@ -706,7 +810,9 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
             kind: "installer".into(),
             evidence: "Inno Setup payload header".into(),
         });
-    } else if contains_bytes(ov, &autoit_magic) || (!rsrc.is_empty() && contains_bytes(rsrc, &autoit_magic)) {
+    } else if contains_bytes(ov, &autoit_magic)
+        || (!rsrc.is_empty() && contains_bytes(rsrc, &autoit_magic))
+    {
         out.push(SignatureMatch {
             name: "AutoIt".into(),
             kind: "packer".into(),
@@ -714,7 +820,12 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
         });
     }
 
-    let clang_ver = xor_marker(&[0x39, 0x36, 0x3b, 0x34, 0x3d, 0x7a, 0x2c, 0x3f, 0x28, 0x29, 0x33, 0x35, 0x34, 0x7a], 0x5a);
+    let clang_ver = xor_marker(
+        &[
+            0x39, 0x36, 0x3b, 0x34, 0x3d, 0x7a, 0x2c, 0x3f, 0x28, 0x29, 0x33, 0x35, 0x34, 0x7a,
+        ],
+        0x5a,
+    );
     let has_clang = contains_bytes(raw, &clang_ver);
     if let Some(rich) = &pe.rich_header {
         let tool = rich
@@ -742,10 +853,10 @@ fn detect_signatures(pe: &PeInfo, raw: &[u8]) -> Vec<SignatureMatch> {
             evidence: "Clang version metadata".into(),
         });
     } else if has_sec(".eh_frame")
-        || pe
-            .imports
-            .iter()
-            .any(|d| d.dll.to_ascii_lowercase().starts_with("libgcc") || d.dll.to_ascii_lowercase().starts_with("libstdc++"))
+        || pe.imports.iter().any(|d| {
+            d.dll.to_ascii_lowercase().starts_with("libgcc")
+                || d.dll.to_ascii_lowercase().starts_with("libstdc++")
+        })
     {
         out.push(SignatureMatch {
             name: "MinGW / GCC".into(),
@@ -762,12 +873,20 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
         return false;
     }
     let head_cap = haystack.len().min(8 * 1024 * 1024);
-    if haystack[..head_cap].windows(needle.len()).any(|w| w == needle) {
+    if haystack[..head_cap]
+        .windows(needle.len())
+        .any(|w| w == needle)
+    {
         return true;
     }
     if haystack.len() > head_cap {
-        let tail_start = haystack.len().saturating_sub(4 * 1024 * 1024).max(head_cap.saturating_sub(needle.len()));
-        return haystack[tail_start..].windows(needle.len()).any(|w| w == needle);
+        let tail_start = haystack
+            .len()
+            .saturating_sub(4 * 1024 * 1024)
+            .max(head_cap.saturating_sub(needle.len()));
+        return haystack[tail_start..]
+            .windows(needle.len())
+            .any(|w| w == needle);
     }
     false
 }
@@ -882,7 +1001,10 @@ fn classify_api(func: &str) -> Option<&'static str> {
         || name.starts_with("ncrypt")
         || matches!(
             name,
-            "cryptprotectdata" | "cryptunprotectdata" | "cryptacquirecontextw" | "cryptacquirecontexta"
+            "cryptprotectdata"
+                | "cryptunprotectdata"
+                | "cryptacquirecontextw"
+                | "cryptacquirecontexta"
         )
     {
         return Some("crypto");
@@ -893,7 +1015,13 @@ fn classify_api(func: &str) -> Option<&'static str> {
         || name.starts_with("httpopenrequest")
         || matches!(
             name,
-            "wsastartup" | "connect" | "send" | "recv" | "getaddrinfo" | "urldownloadtofilew" | "urldownloadtofilea"
+            "wsastartup"
+                | "connect"
+                | "send"
+                | "recv"
+                | "getaddrinfo"
+                | "urldownloadtofilew"
+                | "urldownloadtofilea"
         )
     {
         return Some("networking");
@@ -903,7 +1031,11 @@ fn classify_api(func: &str) -> Option<&'static str> {
         || name.starts_with("regcreatekey")
         || matches!(
             name,
-            "createservicew" | "createservicea" | "openscmanagerw" | "openscmanagera" | "startservicew"
+            "createservicew"
+                | "createservicea"
+                | "openscmanagerw"
+                | "openscmanagera"
+                | "startservicew"
         )
     {
         return Some("persistence");
@@ -911,7 +1043,13 @@ fn classify_api(func: &str) -> Option<&'static str> {
 
     if matches!(
         name,
-        "createprocessw" | "createprocessa" | "shellexecutew" | "shellexecuteexw" | "winexec" | "ntcreateprocessex" | "ntcreatethreadex"
+        "createprocessw"
+            | "createprocessa"
+            | "shellexecutew"
+            | "shellexecuteexw"
+            | "winexec"
+            | "ntcreateprocessex"
+            | "ntcreatethreadex"
     ) {
         return Some("execution");
     }

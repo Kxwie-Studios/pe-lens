@@ -252,7 +252,9 @@ fn extract_indicators(s: &str) -> Vec<(&'static str, String)> {
         if let Some(pos) = lower.find(scheme) {
             let tail = &s[pos..];
             let end = tail
-                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']' | ';'))
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']' | ';')
+                })
                 .unwrap_or(tail.len());
             let url = &tail[..end];
             if url.len() > scheme.len() + 3 {
@@ -276,7 +278,12 @@ fn extract_indicators(s: &str) -> Vec<(&'static str, String)> {
 
     if lower.contains("\\\\.\\pipe\\") || lower.contains("\\\\?\\pipe\\") {
         out.push(("pipe", s.to_string()));
-    } else if s.starts_with("\\\\") && s.len() > 5 && s[2..].contains('\\') && !s.starts_with("\\\\?\\") && !s.starts_with("\\\\.\\") {
+    } else if s.starts_with("\\\\")
+        && s.len() > 5
+        && s[2..].contains('\\')
+        && !s.starts_with("\\\\?\\")
+        && !s.starts_with("\\\\.\\")
+    {
         out.push(("unc", s.to_string()));
     }
 
@@ -302,7 +309,11 @@ fn looks_like_ipv4(s: &str) -> bool {
     let mut octets = [0u8; 4];
     let mut count = 0usize;
     for part in s.split('.') {
-        if count >= 4 || part.is_empty() || part.len() > 3 || (part.len() > 1 && part.starts_with('0')) {
+        if count >= 4
+            || part.is_empty()
+            || part.len() > 3
+            || (part.len() > 1 && part.starts_with('0'))
+        {
             return false;
         }
         let Ok(v) = part.parse::<u8>() else {
